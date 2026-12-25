@@ -11,8 +11,10 @@ import (
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/message"
 	"github.com/gotd/td/tg"
+	"github.com/krau/SaveAny-Bot/config"
 	storcfg "github.com/krau/SaveAny-Bot/config/storage"
 	"github.com/krau/SaveAny-Bot/core"
+	"github.com/krau/SaveAny-Bot/storage"
 	"github.com/krau/SaveAny-Bot/database"
 	storenum "github.com/krau/SaveAny-Bot/pkg/enums/storage"
 	"github.com/krau/SaveAny-Bot/pkg/rule"
@@ -320,6 +322,93 @@ func TestCreateAndAddMergedBatchWithoutRulesCreatesSharedFolder(t *testing.T) {
 	}
 	if len(got) != len(want) {
 		t.Fatalf("items = %v, want %v", got, want)
+	}
+	for name, wantPath := range want {
+		if got[name] != wantPath {
+			t.Errorf("item %s path = %q, want %q", name, got[name], wantPath)
+		}
+	}
+}
+
+// TestCreateAndAddMergedBatchSkipsDedupedFile proves the fork's creation-time
+// dedup pre-check still applies inside a merge-forward batch: a file already
+// in the user's ledger is dropped before the task exists and the remaining
+// files keep the merged single-folder layout.
+type dedupStorageConfig struct {
+	id   uint
+	name string
+}
+
+func (c dedupStorageConfig) Validate() error            { return nil }
+func (c dedupStorageConfig) GetID() uint                { return c.id }
+func (c dedupStorageConfig) GetType() storenum.StorageType { return storenum.Local }
+func (c dedupStorageConfig) GetName() string            { return c.name }
+
+func TestCreateAndAddMergedBatchSkipsDedupedFile(t *testing.T) {
+	const userID = 46
+	database.Init(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	t.Cleanup(func() {
+		for _, task := range core.GetQueuedTasks(t.Context()) {
+			_ = core.CancelTask(t.Context(), task.ID)
+		}
+		if err := database.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	// Dedup rows carry the resolved storage ID, which comes from the config
+	// storage list; register the stub so RecordDedup and the pre-check agree.
+	oldCfg := config.C()
+	cfg := oldCfg
+	cfg.Storages = append([]storcfg.StorageConfig(nil), oldCfg.Storages...)
+	cfg.Storages = append(cfg.Storages, dedupStorageConfig{id: 7, name: "local"})
+	config.Set(cfg)
+	t.Cleanup(func() { config.Set(oldCfg) })
+
+	if err := database.CreateUser(t.Context(), userID); err != nil {
+		t.Fatal(err)
+	}
+	user, err := database.GetUserByChatID(t.Context(), userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := newTestExtContext(t, userID)
+	stor := &stubStorage{name: "local"}
+	files := []tfile.TGFileMessage{
+		makeTestTGFile(t, ctx.Raw, 501, 0, "a.jpg"),
+		makeTestTGFile(t, ctx.Raw, 502, 0, "b.jpg"),
+		makeTestTGFile(t, ctx.Raw, 503, 0, "c.jpg"),
+	}
+	if err := database.RecordDedup(t.Context(), user.ID, storage.ID(stor), files[1].FileUniqueID(), "", 0, "inbox/b.jpg"); err != nil {
+		t.Fatal(err)
+	}
+	if err := CreateAndAddBatchTGFileTaskWithOptions(ctx, userID, userID, stor, "inbox", files, 2, BatchTaskOptions{
+		MergeBatch: true,
+	}); err != dispatcher.EndGroups {
+		t.Fatalf("CreateAndAddBatchTGFileTaskWithOptions: %v", err)
+	}
+
+	records, _, err := database.ListTaskRecords(t.Context(), database.TaskFilter{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 {
+		t.Fatalf("task records = %d, want 1", len(records))
+	}
+	var spec taskspec.TGFile
+	if err := json.Unmarshal([]byte(records[0].Params), &spec); err != nil {
+		t.Fatalf("unmarshal task params: %v", err)
+	}
+	got := make(map[string]string, len(spec.Items))
+	for _, item := range spec.Items {
+		got[item.Name] = item.Path
+	}
+	want := map[string]string{
+		"a.jpg": "inbox/a/a.jpg",
+		"c.jpg": "inbox/a/c.jpg",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("items = %v, want %v (deduped file must be absent)", got, want)
 	}
 	for name, wantPath := range want {
 		if got[name] != wantPath {
