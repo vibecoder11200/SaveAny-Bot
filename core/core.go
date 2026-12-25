@@ -82,8 +82,18 @@ func worker(ctx context.Context, qe *queue.TaskQueue[Executable], semaphore chan
 		}
 		runTask(ctx, qtask)
 		qe.Done(qtask.ID)
+		cleanupAfterWorker(ctx, qtask)
 		<-semaphore
 	}
+}
+
+// cleanupAfterWorker closes the window where a cancellation lands after
+// runTask persisted Queued (an interruption) but before the queue released
+// the task: CancelTask sees IsRunning still true and skips its own artifact
+// cleanup, so the worker must run it once the queue no longer owns the task.
+// The call is idempotent for tasks that already cleaned up in runTask.
+func cleanupAfterWorker(ctx context.Context, qtask *queue.Task[Executable]) {
+	cleanupTerminalTask(context.WithoutCancel(ctx), qtask.ID, qtask.Data)
 }
 
 // coreStartTime anchors /status uptime. It is set once in Run; before

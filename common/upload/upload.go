@@ -99,7 +99,11 @@ func saveWithPath(ctx context.Context, reader io.ReadSeeker, size int64, storage
 		if err == nil {
 			return actualPath, nil
 		}
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, storagetypes.ErrUploadSkipped) {
+		// A skip is a policy outcome, not a transient failure: retrying a
+		// size-limit rejection can never succeed. ErrUploadSkipped marks a
+		// required-upload failure, ErrSkippedLarge a configured skip.
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+			errors.Is(err, storagetypes.ErrUploadSkipped) || errors.Is(err, storagetypes.ErrSkippedLarge) {
 			return "", err
 		}
 		lastErr = err
