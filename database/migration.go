@@ -9,9 +9,12 @@ import (
 )
 
 // CurrentSchemaVersion is the database schema expected by this build.
+// CurrentSchemaVersion is the database schema expected by this build.
 // Version 2 adds the fork tables (dedup ledger, telegram saved-files ledger)
-// and the fork columns on users/watch_chats.
-const CurrentSchemaVersion = 2
+// and the fork columns on users/watch_chats. Version 3 carries upstream's
+// schema step 2 (users.merge_forward): the fork claimed version 2 first, so
+// upstream steps are renumbered after it.
+const CurrentSchemaVersion = 3
 
 type schemaMigration struct {
 	version int
@@ -21,6 +24,7 @@ type schemaMigration struct {
 var schemaMigrations = []schemaMigration{
 	{version: 1, up: baselineSchema},
 	{version: 2, up: forkTables},
+	{version: 3, up: func(tx *gorm.DB) error { return tx.AutoMigrate(&User{}) }},
 }
 
 func baselineSchema(tx *gorm.DB) error {

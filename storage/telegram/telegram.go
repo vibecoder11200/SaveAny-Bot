@@ -235,9 +235,10 @@ func (t *Telegram) saveWithContext(ctx context.Context, tctx *ext.Context, r io.
 	size := contentLength(ctx)
 	maxUploadSize := maxUploadFileSize(tctx)
 	if t.skipsByPolicy(tctx, size) {
+		if storagetypes.UploadRequired(ctx) {
+			return fmt.Errorf("%w: %d bytes exceeds the Telegram limit of %d bytes (skip_large enabled)", storagetypes.ErrUploadSkipped, size, maxUploadSize)
+		}
 		log.FromContext(ctx).Warnf("Skipping file larger than Telegram limit (%d bytes): %d bytes", maxUploadSize, size)
-		// Sentinel, not nil: callers must know nothing was uploaded, so no
-		// ledger or dedup record is written for this file.
 		return storagetypes.ErrSkippedLarge
 	}
 	splitSize := t.splitSize(maxUploadSize)
@@ -1043,7 +1044,7 @@ func (t *Telegram) splitUpload(
 		_, err = t.sendBuilder(tctx.Sender.
 			WithUploader(upler).
 			To(peer)).
-			Media(tctx, doc)
+			Media(ctx, doc)
 		return err
 	}
 
@@ -1064,7 +1065,7 @@ func (t *Telegram) splitUpload(
 	if len(multiMedia) <= tglimit.MaxAlbumItems {
 		_, err = t.sendBuilder(sender.WithUploader(upler).
 			To(peer)).
-			Album(tctx, multiMedia[0], multiMedia[1:]...)
+			Album(ctx, multiMedia[0], multiMedia[1:]...)
 		return err
 	}
 
@@ -1073,7 +1074,7 @@ func (t *Telegram) splitUpload(
 		batch := multiMedia[i:end]
 		_, err = t.sendBuilder(sender.WithUploader(upler).
 			To(peer)).
-			Album(tctx, batch[0], batch[1:]...)
+			Album(ctx, batch[0], batch[1:]...)
 		if err != nil {
 			return fmt.Errorf("failed to send album batch: %w", err)
 		}

@@ -3,6 +3,7 @@ package local
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	configstorage "github.com/krau/SaveAny-Bot/config/storage"
 	"github.com/krau/SaveAny-Bot/pkg/enums/ctxkey"
+	"github.com/krau/SaveAny-Bot/pkg/storagetypes"
 )
 
 func newTestLocal(t *testing.T) *Local {
@@ -43,6 +45,57 @@ func TestLocalSaveDoesNotOverwrite(t *testing.T) {
 		t.Fatalf("renamed file = %q, want second", got)
 	}
 }
+
+func TestLocalSaveCancellationDoesNotPublish(t *testing.T) {
+	for _, overwrite := range []bool{false, true} {
+		t.Run(map[bool]string{false: "new file", true: "overwrite"}[overwrite], func(t *testing.T) {
+			l := newTestLocal(t)
+			parent := context.Background()
+			const filename = "file.txt"
+			if overwrite {
+				if err := l.Save(parent, strings.NewReader("original"), filename); err != nil {
+					t.Fatal(err)
+				}
+				parent = context.WithValue(parent, ctxkey.OverwriteExisting, true)
+			}
+			ctx, cancel := context.WithCancel(parent)
+			defer cancel()
+			reads := 0
+			reader := readerFunc(func(p []byte) (int, error) {
+				reads++
+				cancel()
+				if overwrite {
+					// EOF in the same read bypasses the next context check in the copy.
+					return copy(p, "replacement"), io.EOF
+				}
+				if reads > 1 {
+					return 0, io.EOF
+				}
+				return copy(p, "partial"), nil
+			})
+			if _, err := l.SaveWithPath(ctx, reader, filename); !errors.Is(err, context.Canceled) {
+				t.Fatalf("SaveWithPath error = %v, want context.Canceled", err)
+			}
+			entries, err := os.ReadDir(l.config.BasePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if reads != 1 || len(entries) != map[bool]int{false: 0, true: 1}[overwrite] {
+				t.Fatalf("reads = %d, destination entries = %v", reads, entries)
+			}
+			if overwrite {
+				got, err := os.ReadFile(filepath.Join(l.config.BasePath, filename))
+				if err != nil || string(got) != "original" {
+					t.Fatalf("original = %q, %v", got, err)
+				}
+			}
+		})
+	}
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
 func TestLocalSaveRecreatesRemovedRoot(t *testing.T) {
 	l := newTestLocal(t)
@@ -135,5 +188,72 @@ func TestLocalAllowsSymlinkedParentInsideRoot(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(inside, "file.txt")); err != nil {
 		t.Fatalf("stat saved file: %v", err)
+	}
+}
+
+func TestLocalPublishFallsBackWhenHardLinksAreUnsupported(t *testing.T) {
+	l := newTestLocal(t)
+	root, err := l.openRoot(true)
+	if err != nil {
+		t.Fatalf("open root: %v", err)
+	}
+	defer root.Close()
+
+	const tempPath = ".file.txt.part-test"
+	const storagePath = "file.txt"
+	if err := os.WriteFile(filepath.Join(l.config.BasePath, tempPath), []byte("payload"), 0o600); err != nil {
+		t.Fatalf("write temporary file: %v", err)
+	}
+
+	linkUnsupported := func(string, string) error {
+		return errors.New("operation not permitted")
+	}
+	if err := l.publishNoReplace(root, tempPath, storagePath, linkUnsupported); err != nil {
+		t.Fatalf("publishNoReplace: %v", err)
+	}
+
+	got, err := os.ReadFile(filepath.Join(l.config.BasePath, storagePath))
+	if err != nil {
+		t.Fatalf("read published file: %v", err)
+	}
+	if string(got) != "payload" {
+		t.Fatalf("published file = %q, want payload", got)
+	}
+	if _, err := os.Stat(filepath.Join(l.config.BasePath, tempPath)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("temporary file still exists or stat failed: %v", err)
+	}
+}
+
+func TestLocalPublishFallbackDoesNotOverwrite(t *testing.T) {
+	l := newTestLocal(t)
+	root, err := l.openRoot(true)
+	if err != nil {
+		t.Fatalf("open root: %v", err)
+	}
+	defer root.Close()
+
+	const tempPath = ".file.txt.part-test"
+	const storagePath = "file.txt"
+	if err := os.WriteFile(filepath.Join(l.config.BasePath, tempPath), []byte("replacement"), 0o600); err != nil {
+		t.Fatalf("write temporary file: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(l.config.BasePath, storagePath), []byte("original"), 0o600); err != nil {
+		t.Fatalf("write existing file: %v", err)
+	}
+
+	linkUnsupported := func(string, string) error {
+		return errors.New("operation not permitted")
+	}
+	err = l.publishNoReplace(root, tempPath, storagePath, linkUnsupported)
+	if !errors.Is(err, storagetypes.ErrAlreadyExists) {
+		t.Fatalf("publishNoReplace error = %v, want ErrAlreadyExists", err)
+	}
+
+	got, err := os.ReadFile(filepath.Join(l.config.BasePath, storagePath))
+	if err != nil {
+		t.Fatalf("read existing file: %v", err)
+	}
+	if string(got) != "original" {
+		t.Fatalf("existing file = %q, want original", got)
 	}
 }

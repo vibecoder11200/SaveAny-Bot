@@ -190,6 +190,7 @@ type UserResponse struct {
 	ConflictStrategy   string            `json:"conflict_strategy"`
 	WatchNotify        bool              `json:"watch_notify"`
 	MediaFilter        string            `json:"media_filter,omitempty"`
+	MergeForward       bool              `json:"merge_forward"`
 	StorageFilter      UserStorageFilter `json:"storage_filter"`
 }
 
@@ -203,6 +204,7 @@ type UserPatch struct {
 	FilenameTemplate *string `json:"filename_template,omitempty"`
 	ConflictStrategy *string `json:"conflict_strategy,omitempty"`
 	WatchNotify      *bool   `json:"watch_notify,omitempty"`
+	MergeForward     *bool   `json:"merge_forward,omitempty"`
 	// MediaFilter is the per-user default media type filter ("photo,video"
 	// grammar, empty = no restriction); validated on write.
 	MediaFilter   *string            `json:"media_filter,omitempty"`
