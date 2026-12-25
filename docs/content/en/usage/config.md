@@ -50,6 +50,12 @@ When **Merge forwards** is enabled for a user (in `/config` or on the **Users** 
 - A single file arriving alone in the window is saved normally without creating an extra subdirectory.
 - Disabled by default so users who do not need it incur no aggregation delay.
 
+{{< hint info >}}
+**Fork note:** merge-forward affects interactive saves only. `/watch` batching is
+unchanged — watched chats still save each Telegram album per its own `GroupedID`
+(see [watch.md](https://github.com/vibecoder11200/SaveAny-Bot/blob/main/docs/fork/watch.md)).
+{{< /hint >}}
+
 ## `/template` — Custom Filename Template
 
 When the filename strategy is set to `Template`, SaveAny-Bot renders each saved file's name using the template configured via `/template`.

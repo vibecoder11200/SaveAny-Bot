@@ -98,12 +98,14 @@ Returns all currently loaded storage backends.
 ### GET /api/v1/meta — API and Capability Metadata
 
 Returns the frozen v1 capability vocabulary and the database schema version.
+The fork reports `3`: version 2 is the fork's dedup/watch schema, and upstream's
+`merge_forward` step is renumbered to 3 (upstream ships it as 2).
 
 ```json
 {
   "api_version": "v1",
   "version": "1.0.0",
-  "schema_version": 2,
+  "schema_version": 3,
   "chat_id_format": "bot_api",
   "task_types": ["tgfiles", "tphpics", "parseditem", "directlinks", "aria2", "ytdlp", "transfer", "upload"],
   "task_statuses": ["queued", "running", "completed", "partial", "failed", "cancelled"],

@@ -98,12 +98,14 @@ Authorization: Bearer <your-token>
 ### GET /api/v1/meta — API 与能力元数据
 
 返回冻结的 v1 能力词表和数据库 schema 版本。
+本 fork 返回 `3`：版本 2 是 fork 的去重/追更 schema，上游的 `merge_forward` 步骤
+在此 renumber 为 3（上游将其作为 2 发布）。
 
 ```json
 {
   "api_version": "v1",
   "version": "1.0.0",
-  "schema_version": 2,
+  "schema_version": 3,
   "chat_id_format": "bot_api",
   "task_types": ["tgfiles", "tphpics", "parseditem", "directlinks", "aria2", "ytdlp", "transfer", "upload"],
   "task_statuses": ["queued", "running", "completed", "partial", "failed", "cancelled"],

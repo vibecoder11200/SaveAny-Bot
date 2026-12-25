@@ -7,7 +7,7 @@ on:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: krau/saveany-bot
+  IMAGE_NAME: ${{ github.repository_owner }}/saveany-bot
 
 concurrency:
   group: docker-build-${{ github.repository }}

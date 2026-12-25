@@ -50,6 +50,12 @@ weight: 11
 - 窗口内仅收到单个文件时，仍按普通单文件保存，不会多余建子目录。
 - 默认关闭，未开启的用户无任何聚合延迟。
 
+{{< hint info >}}
+**Fork 说明：** 连续转发合批只作用于交互式保存。`/watch` 的合批行为不变——
+追更的聊天仍按 Telegram 自身的 `GroupedID` 逐个相册保存
+（见 [watch.md](https://github.com/vibecoder11200/SaveAny-Bot/blob/main/docs/fork/watch.md)）。
+{{< /hint >}}
+
 ## `/template` — 自定义文件名模板
 
 当文件名策略设置为 `自定义模板` 时, SaveAny-Bot 会用 `/template` 配置的模板来渲染所保存文件的文件名.

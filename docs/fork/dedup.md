@@ -30,7 +30,9 @@ placed into the chat by hand are invisible to it.
   duplicate, not a lost file.
 - **API-created tasks carry no user context** (`userID = 0`): dedup is
   disabled for them by design, so the web API cannot be poisoned by or poison
-  user-scoped ledger rows.
+  user-scoped ledger rows. This includes web uploads (`POST /api/v1/uploads`):
+  no `saved_file_dedups` row is written; only the storage's own bookkeeping
+  (e.g. the Telegram saved-path ledger) records the save.
 - **Recording is idempotent** against partial unique indexes; a resend
   (file re-referenced without moving bytes) records an empty hash — the bytes
   never touched this disk.

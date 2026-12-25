@@ -38,7 +38,7 @@ jobs:
           TARGET: ${{ inputs.target }}
         run: |
           set -euo pipefail
-          REPO="ghcr.io/krau/saveany-bot"
+          REPO="ghcr.io/${GITHUB_REPOSITORY_OWNER}/saveany-bot"
           case "$SOURCE" in *[!A-Za-z0-9._-]*) echo "invalid source tag"; exit 1 ;; esac
           case "$TARGET" in *[!A-Za-z0-9._-]*) echo "invalid target tag"; exit 1 ;; esac
           echo "Promoting $REPO:$SOURCE to $REPO:$TARGET"

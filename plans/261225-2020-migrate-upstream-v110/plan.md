@@ -182,3 +182,26 @@ Research report: [reports/researcher-261226-upstream-drift-beta9-to-v1.1.0.md](.
 After Phases 1–8, Phase 9 runs before reporting done: (a) four parallel code-reviewer lenses on `git diff 9ecb6ca..HEAD` — Security Adversary, Failure Mode Analyst, Assumption Destroyer, Scope/Complexity — each with file:line evidence; (b) adjudicate and fix all Critical/High; (c) behavior-preserving simplifier pass; (d) one focused failure-mode re-review of the simplifier diff; (e) re-run the full matrix; (f) final report. See [phase-09-post-cook-review.md](./phase-09-post-cook-review.md).
 
 <!-- slug: migrate-upstream-v110 -->
+
+### Session 2 — 2026-12-26 (cook execution)
+
+**Branch:** `migrate/upstream-v1.1.0` (merge commit `0b31efd`; integration commits follow).
+
+**Matrix (Windows, `-count=1`, after the last edit):**
+
+| Command | Result | Time |
+|---------|--------|------|
+| `go build ./...` | PASS | 5s |
+| `go build -tags=no_jsparser,no_playwright ./...` | PASS | 7s |
+| `go build -tags=sqlite_glebarez ./...` | PASS | 12s |
+| `go vet ./...` | PASS | 3s |
+| `go test ./...` | PASS | 24s |
+| `go test -tags=sqlite_glebarez ./...` | PASS | 27s |
+| `go test -tags=e2e ./e2e/...` | PASS | 32s |
+| `go test -tags=e2e ./e2e/telegram/...` | PASS | 10s |
+| `go test -race ./core/... ./pkg/queue/... ./storage/telegram/...` | PASS | 167s |
+
+- Windows process-signal restart e2e skips with a documented `runtime.GOOS == "windows"` guard (`e2e/resume_process_test.go:21,31`); not a failure.
+- `go generate` output was not produced; enum headers untouched (policy: not part of the gate).
+- Upload e2e (`TestUploadTask`) plus `TestDirectLinksTask` pass with the failure-safe cleanup.
+- Web UI: `vite build` (output `web/dist`) and `vue-tsc --noEmit` pass.
