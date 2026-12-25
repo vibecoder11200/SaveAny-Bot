@@ -55,6 +55,9 @@ func TestUploadTask(t *testing.T) {
 	if status != http.StatusCreated || created.TaskID == "" || created.Type != "upload" {
 		t.Fatalf("create upload = %d %+v", status, created)
 	}
+	// A leaked upload record breaks TestDirectLinksTask's Total == 1
+	// assertion, so clean up even when an assertion below fails.
+	t.Cleanup(func() { deleteTaskIfPresent(t, client, created.TaskID) })
 
 	info := waitForTask(t, client, created.TaskID)
 	if info.Status != "completed" || info.Type != "upload" {
@@ -73,9 +76,17 @@ func TestUploadTask(t *testing.T) {
 	if status := client.doRaw(http.MethodPost, "/api/v1/uploads?"+query.Encode(), nil, "application/octet-stream", true, &second); status != http.StatusCreated {
 		t.Fatalf("upload empty conflicting file = %d, want 201", status)
 	}
+	t.Cleanup(func() { deleteTaskIfPresent(t, client, second.TaskID) })
 	secondInfo := waitForTask(t, client, second.TaskID)
 	wantPath := "e2e-upload/uploaded_1.txt"
-	if secondInfo.Status != "completed" || secondInfo.Path != wantPath || len(secondInfo.Items) != 1 || secondInfo.Items[0].Path != wantPath {
+	// Storage paths are OS paths for the local backend; the API echoes them
+	// verbatim, so normalize before comparing against the slash-form fixture.
+	gotPath := filepath.ToSlash(secondInfo.Path)
+	gotItemPath := ""
+	if len(secondInfo.Items) == 1 {
+		gotItemPath = filepath.ToSlash(secondInfo.Items[0].Path)
+	}
+	if secondInfo.Status != "completed" || gotPath != wantPath || len(secondInfo.Items) != 1 || gotItemPath != wantPath {
 		t.Fatalf("conflicting upload result = %+v, want %q", secondInfo, wantPath)
 	}
 	if p := secondInfo.Progress; p == nil || p.Percent != 100 || p.DownloadedFiles != 1 || p.TotalFiles != 1 {
@@ -84,10 +95,15 @@ func TestUploadTask(t *testing.T) {
 	if file, err := os.Stat(filepath.Join(dataDir, "downloads", filepath.FromSlash(wantPath))); err != nil || file.Size() != 0 {
 		t.Fatalf("empty conflicting upload = %v, %v", file, err)
 	}
-	for _, id := range []string{created.TaskID, second.TaskID} {
-		if status := client.do(http.MethodDelete, "/api/v1/tasks/"+id, nil, true, nil); status != http.StatusNoContent {
-			t.Fatalf("delete upload task %s = %d", id, status)
-		}
+}
+
+// deleteTaskIfPresent removes a task created by the test; cleanup runs after
+// a failed assertion too, when the task may already be gone (404).
+func deleteTaskIfPresent(t *testing.T, client *apiClient, taskID string) {
+	t.Helper()
+	status := client.do(http.MethodDelete, "/api/v1/tasks/"+taskID, nil, true, nil)
+	if status != http.StatusNoContent && status != http.StatusNotFound {
+		t.Errorf("delete upload task %s = %d", taskID, status)
 	}
 }
 

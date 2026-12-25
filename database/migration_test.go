@@ -183,3 +183,214 @@ func TestDedupPartialUniques(t *testing.T) {
 		t.Fatal("re-insert of identical ledger row must violate the unique index")
 	}
 }
+
+// schemaObjectCount counts sqlite_master rows of the given type and name.
+func schemaObjectCount(t *testing.T, ctx context.Context, kind, name string) int64 {
+	t.Helper()
+	var count int64
+	if err := db.WithContext(ctx).Raw(
+		"SELECT COUNT(*) FROM sqlite_master WHERE type = ? AND name = ?", kind, name,
+	).Scan(&count).Error; err != nil {
+		t.Fatalf("count %s %s: %v", kind, name, err)
+	}
+	return count
+}
+
+func assertColumnExists(t *testing.T, ctx context.Context, table, column string) {
+	t.Helper()
+	var count int64
+	if err := db.WithContext(ctx).Raw(
+		"SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?", table, column,
+	).Scan(&count).Error; err != nil || count != 1 {
+		t.Errorf("column %s.%s missing (err=%v, count=%d)", table, column, err, count)
+	}
+}
+
+// TestMigrationV2ToV3AddsMergeForward upgrades a fork schema-2 database (the
+// production shape before this merge) and asserts upstream's step lands as v3:
+// users.merge_forward is added, the existing row survives, and the recorded
+// version is 3. Upstream claims version 2 for the same column; renumerating is
+// the only way GORM ever adds it to an existing fork install.
+func TestMigrationV2ToV3AddsMergeForward(t *testing.T) {
+	restore := openTestDB(t)
+	defer restore()
+	ctx := context.Background()
+
+	if err := db.WithContext(ctx).Exec(`
+CREATE TABLE IF NOT EXISTS schema_migrations (
+	version INTEGER PRIMARY KEY,
+	applied_at DATETIME NOT NULL
+)`).Error; err != nil {
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+	if err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := baselineSchema(tx); err != nil {
+			return err
+		}
+		return tx.Exec("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)", 1, "2026-01-01 00:00:00").Error
+	}); err != nil {
+		t.Fatalf("apply baseline: %v", err)
+	}
+	if err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := forkTables(tx); err != nil {
+			return err
+		}
+		return tx.Exec("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)", 2, "2026-01-02 00:00:00").Error
+	}); err != nil {
+		t.Fatalf("apply fork schema: %v", err)
+	}
+
+	user := User{ChatID: 4242}
+	if err := db.WithContext(ctx).Create(&user).Error; err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	// Rewind to the pre-merge fork shape: the column did not exist at v2.
+	if err := db.WithContext(ctx).Exec("ALTER TABLE users DROP COLUMN merge_forward").Error; err != nil {
+		t.Fatalf("drop merge_forward to simulate a v2 database: %v", err)
+	}
+	if schemaObjectCount(t, ctx, "table", "schema_migrations") != 1 {
+		t.Fatal("schema_migrations missing")
+	}
+	var pre int64
+	if err := db.WithContext(ctx).Raw("SELECT COUNT(*) FROM pragma_table_info('users') WHERE name = 'merge_forward'").Scan(&pre).Error; err != nil || pre != 0 {
+		t.Fatalf("merge_forward present before upgrade (count=%d, err=%v)", pre, err)
+	}
+
+	if err := migrate(ctx); err != nil {
+		t.Fatalf("migrate to v3: %v", err)
+	}
+
+	assertColumnExists(t, ctx, "users", "merge_forward")
+	var version int
+	if err := db.WithContext(ctx).Raw("SELECT COALESCE(MAX(version), 0) FROM schema_migrations").Scan(&version).Error; err != nil || version != 3 {
+		t.Errorf("schema version after upgrade = %d (err=%v), want 3", version, err)
+	}
+	got, err := GetUserByChatID(ctx, 4242)
+	if err != nil {
+		t.Fatalf("user row lost by migration: %v", err)
+	}
+	if got.ID != user.ID || got.MergeForward {
+		t.Errorf("user after upgrade = %+v (id want %d, merge_forward want false)", got, user.ID)
+	}
+}
+
+// upstreamUserV110 mirrors upstream v1.1.0's User model (database/model.go at
+// e9d5a93): merge_forward exists, the fork's media_filter does not.
+type upstreamUserV110 struct {
+	gorm.Model
+	ChatID               int64 `gorm:"uniqueIndex;not null"`
+	Silent               bool
+	DefaultStorageID     uint
+	DefaultDirID         uint
+	ApplyRule            bool
+	WatchNotify          bool
+	MergeForward         bool
+	FilenameStrategy     string
+	FilenameTemplate     string
+	ConflictStrategy     string
+	Enabled              bool   `gorm:"not null;default:true"`
+	StorageFilterIDsJSON string `gorm:"column:storage_filter_ids;type:text"`
+	StorageFilterMode    string `gorm:"size:16;not null;default:blacklist"`
+}
+
+func (upstreamUserV110) TableName() string { return "users" }
+
+// upstreamWatchChatV110 mirrors upstream v1.1.0's WatchChat: no fork columns,
+// and the full unique index the fork later replaces with a partial one.
+type upstreamWatchChatV110 struct {
+	gorm.Model
+	UserID        uint   `gorm:"uniqueIndex:idx_watch_user_chat"`
+	ChatID        int64  `gorm:"uniqueIndex:idx_watch_user_chat"`
+	MessageFilter string
+}
+
+func (upstreamWatchChatV110) TableName() string { return "watch_chats" }
+
+// TestEnsureForkSchemaAdoptsUpstreamDB simulates a database created by stock
+// upstream v1.1.0: schema rows 1 and 2, users.merge_forward present, but none
+// of the fork tables, fork columns or partial indexes. migrate() sees version
+// 2 as current and does nothing, so boot must repair the schema; otherwise
+// EnsureWatchChatUniqueIndex and every dedup query fail at runtime.
+func TestEnsureForkSchemaAdoptsUpstreamDB(t *testing.T) {
+	restore := openTestDB(t)
+	defer restore()
+	ctx := context.Background()
+
+	// The tables carry upstream v1.1.0's columns and GORM types exactly (a
+	// hand-written DDL triggers GORM's table rebuild, which is not the
+	// upgrade path under test); only the fork additions and ledger tables are
+	// absent.
+	if err := db.WithContext(ctx).AutoMigrate(
+		&upstreamUserV110{},
+		&upstreamWatchChatV110{},
+		&Dir{},
+		&Rule{},
+		&Setting{},
+		&StorageRecord{},
+		&TaskRecord{},
+		&TaskItemRecord{},
+		&WebSession{},
+		&BotWorker{},
+		&TaskItemMetadata{},
+	); err != nil {
+		t.Fatalf("seed upstream tables: %v", err)
+	}
+	for _, stmt := range []string{
+		`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at DATETIME NOT NULL)`,
+		`INSERT INTO schema_migrations (version, applied_at) VALUES (1, '2026-01-01 00:00:00')`,
+		`INSERT INTO schema_migrations (version, applied_at) VALUES (2, '2026-01-02 00:00:00')`,
+	} {
+		if err := db.WithContext(ctx).Exec(stmt).Error; err != nil {
+			t.Fatalf("seed schema version (%s): %v", stmt, err)
+		}
+	}
+	if err := db.WithContext(ctx).Create(&upstreamUserV110{ChatID: 777, Enabled: true}).Error; err != nil {
+		t.Fatalf("seed upstream user: %v", err)
+	}
+
+	if err := migrate(ctx); err != nil {
+		t.Fatalf("migrate upstream database: %v", err)
+	}
+	// Upstream's v2 stamp makes migrate() run only the renumbered v3 step;
+	// the fork objects stay absent until the boot repair.
+	var applied int
+	if err := db.WithContext(ctx).Raw("SELECT COALESCE(MAX(version), 0) FROM schema_migrations").Scan(&applied).Error; err != nil || applied != CurrentSchemaVersion {
+		t.Fatalf("upstream database version = %d (err=%v), want %d after migrate", applied, err, CurrentSchemaVersion)
+	}
+	if schemaObjectCount(t, ctx, "table", "saved_file_dedups") != 0 {
+		t.Fatal("migrate() unexpectedly created fork tables; the repair path would go untested")
+	}
+	if err := EnsureForkSchema(ctx); err != nil {
+		t.Fatalf("EnsureForkSchema: %v", err)
+	}
+	// Init runs the watch index ensure right after the repair; it must succeed.
+	if err := EnsureWatchChatUniqueIndex(ctx); err != nil {
+		t.Fatalf("EnsureWatchChatUniqueIndex after repair: %v", err)
+	}
+
+	for _, table := range []string{"saved_file_dedups", "telegram_saved_files"} {
+		if schemaObjectCount(t, ctx, "table", table) != 1 {
+			t.Errorf("fork table %s missing after repair", table)
+		}
+	}
+	for _, idx := range []string{"idx_dedup_fileid", "idx_dedup_hash", "idx_dedup_chat"} {
+		if schemaObjectCount(t, ctx, "index", idx) != 1 {
+			t.Errorf("fork index %s missing after repair", idx)
+		}
+	}
+	assertColumnExists(t, ctx, "users", "media_filter")
+	for _, column := range []string{"media_type", "storage_id", "dir_path", "last_message_id"} {
+		assertColumnExists(t, ctx, "watch_chats", column)
+	}
+	got, err := GetUserByChatID(ctx, 777)
+	if err != nil {
+		t.Fatalf("GetUserByChatID after repair: %v", err)
+	}
+	if got.ID == 0 {
+		t.Fatal("repaired user has no ID")
+	}
+	// A second boot must be a cheap no-op, not a repair.
+	if err := EnsureForkSchema(ctx); err != nil {
+		t.Fatalf("EnsureForkSchema not idempotent: %v", err)
+	}
+}

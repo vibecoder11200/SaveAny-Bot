@@ -86,7 +86,15 @@ func worker(ctx context.Context, qe *queue.TaskQueue[Executable], semaphore chan
 	}
 }
 
+// coreStartTime anchors /status uptime. It is set once in Run; before
+// that (tests, package init) it falls back to package initialization.
+var coreStartTime = time.Now()
+
+// StartTime reports when the task engine started.
+func StartTime() time.Time { return coreStartTime }
+
 func Run(ctx context.Context) {
+	coreStartTime = time.Now()
 	log.FromContext(ctx).Info("Start processing tasks...")
 	semaphore := make(chan struct{}, config.C().Workers)
 	q := initQueue()
@@ -193,11 +201,29 @@ func AddTaskWithSource(ctx context.Context, task Executable, source string) erro
 		}
 	}
 	if err := database.CreateTaskRecord(ctx, record); err != nil {
-		return fmt.Errorf("create task record for %s: %w", task.TaskID(), err)
+		// The task record is the persistence boundary (resume, /history,
+		// source attribution): a task running without its record would be
+		// lost on restart while its side effects (dedup, notify) still
+		// land — refuse the enqueue instead.
+		logger.Errorf("Failed to create task record for %s: %v", task.TaskID(), err)
+		if sink != nil {
+			sink.Emit(taskevent.Event{TaskID: task.TaskID(), Phase: taskevent.PhaseDone, Err: err})
+		}
+		return fmt.Errorf("persist task record for %s: %w", task.TaskID(), err)
 	}
 	if err := initQueue().Add(queue.NewTask(ctx, task.TaskID(), task.Title(), task)); err != nil {
 		if sink != nil {
 			sink.Emit(taskevent.Event{TaskID: task.TaskID(), Phase: taskevent.PhaseDone, Err: err})
+		}
+		// FORK DIVERGENCE (preserve on upstream merges): upstream deletes the
+		// TaskRecord unconditionally here. A queue.ErrQueueClosed is the
+		// shutdown corner: the watch intake has already advanced its cursor
+		// past the event, so deleting the record would lose the file for
+		// good (no record, cursor past it). Keeping the record mirrors the
+		// fork's journal semantics — resume.Run re-queues it next boot.
+		if errors.Is(err, queue.ErrQueueClosed) {
+			logger.Warnf("Queue closed while adding task %s; record kept for restart recovery", task.TaskID())
+			return err
 		}
 		if dbErr := database.DeleteTaskRecord(ctx, task.TaskID()); dbErr != nil {
 			logger.Errorf("Failed to remove task record for %s: %v", task.TaskID(), dbErr)

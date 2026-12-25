@@ -140,7 +140,7 @@ func TestTGFilesArtifactCleanupOnCancel(t *testing.T) {
 		file := tfilepkg.NewTGFile(doc, tg.NewClient(inv), 2<<20, "video.mp4", tfilepkg.WithMessage(msg))
 		taskID := xid.New().String()
 		taskCtx := tgutil.ExtWithContext(context.Background(), clientExt)
-		task, err := tfile.NewTGFileTask(taskID, taskCtx, file, cleanupDummyStorage{}, "video.mp4", nil)
+		task, err := tfile.NewTGFileTask(taskID, taskCtx, file, cleanupDummyStorage{}, "video.mp4", nil, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -200,7 +200,7 @@ func TestTGFilesArtifactCleanupOnCancel(t *testing.T) {
 
 		taskID := xid.New().String()
 		taskCtx := tgutil.ExtWithContext(context.Background(), clientExt)
-		task := batchtfile.NewBatchTGFileTask(taskID, taskCtx, []batchtfile.TaskElement{*elem1, *elem2}, nil, true)
+		task := batchtfile.NewBatchTGFileTask(taskID, taskCtx, []batchtfile.TaskElement{*elem1, *elem2}, nil, true, 0)
 		paths := task.CachePaths()
 		if len(paths) != 2 {
 			t.Fatalf("CachePaths() = %v, want 2 paths", paths)
@@ -345,7 +345,7 @@ func TestTGFilesArtifactCleanupOnCancel(t *testing.T) {
 		file := tfilepkg.NewTGFile(doc, tg.NewClient(inv), 2<<20, "resume.mkv", tfilepkg.WithMessage(msg))
 		taskID := xid.New().String()
 		taskCtx, stop := context.WithCancel(tgutil.ExtWithContext(context.Background(), clientExt))
-		task, err := tfile.NewTGFileTask(taskID, taskCtx, file, cleanupDummyStorage{}, "resume.mkv", nil)
+		task, err := tfile.NewTGFileTask(taskID, taskCtx, file, cleanupDummyStorage{}, "resume.mkv", nil, 0)
 		if err != nil {
 			t.Fatal(err)
 		}

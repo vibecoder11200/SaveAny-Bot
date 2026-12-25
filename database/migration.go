@@ -9,7 +9,6 @@ import (
 )
 
 // CurrentSchemaVersion is the database schema expected by this build.
-// CurrentSchemaVersion is the database schema expected by this build.
 // Version 2 adds the fork tables (dedup ledger, telegram saved-files ledger)
 // and the fork columns on users/watch_chats. Version 3 carries upstream's
 // schema step 2 (users.merge_forward): the fork claimed version 2 first, so
