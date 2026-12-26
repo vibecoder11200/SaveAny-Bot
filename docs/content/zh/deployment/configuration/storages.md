@@ -84,6 +84,8 @@ https://s3.example.com/your_bucket_name/path/to/s3/your_file
 ```text
 # Telegram 聊天 ID, Bot 将把文件发送到这个聊天
 chat_id = "-1001234567890" # Bot API 聊天 ID（用户为正数，普通群为负数，超级群/频道使用 -100...）
+# 论坛话题的根消息 ID, 0 表示不指定话题. 所有发送都会回复到该根消息, 从而发送到对应话题
+topic_id = 0
 # 是否强制使用文件方式发送, 默认为 false
 force_file = false
 # 是否跳过大文件, 默认为 false. 如果启用, 超过 Telegram 限制的文件将不会上传.
@@ -98,6 +100,10 @@ split_size_mb = 0
 use_metadata_caption = false
 # 没有实时分组信息时，用元数据 grouped_id 将文件作为媒体组发送
 use_metadata_album = false
+# 两次发送之间的间隔秒数, 0 使用默认值 (2)
+rate_limit = 0
+# 速率限制的突发数量, 0 使用默认值 (1)
+rate_burst = 0
 ```
 
 启用消息元数据后，Telegram 存储会直接消费元数据，不会把 `.meta.json` 作为文件上传。`use_metadata_caption` 在没有实时 caption 时用原消息文本还原 caption；`use_metadata_album` 在没有实时分组信息时用元数据 `grouped_id` 将文件作为媒体组发送。两项默认关闭。媒体组只会在第一个文件上添加 caption，以符合 Telegram 客户端行为。

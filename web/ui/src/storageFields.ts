@@ -132,6 +132,12 @@ export const storageTypeDefs: StorageTypeDef[] = [
         hint: 'storages.fields.chatIdHint',
         required: true,
       },
+      {
+        name: 'topic_id',
+        label: 'storages.fields.topicId',
+        kind: 'number',
+        hint: 'storages.fields.topicIdHint',
+      },
       { name: 'force_file', label: 'storages.fields.forceFile', kind: 'bool' },
       {
         name: 'rate_limit',
