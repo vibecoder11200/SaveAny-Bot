@@ -45,6 +45,16 @@ jobs:
         env:
           GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
 
+      # changelogithub derives prerelease from semver and runs last, so a
+      # '-fork' release can end up flagged prerelease even though the action
+      # above created it as stable. ghselfupdate skips prereleases; make the
+      # fork channel stable after the changelog update.
+      - name: Keep fork releases out of prerelease
+        if: contains(github.ref_name, '-fork')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "${{ github.ref_name }}" --repo "${{ github.repository }}" --prerelease=false --latest
+
   build-matrix:
     name: Release Go Binary
     needs: [test, create-release]
