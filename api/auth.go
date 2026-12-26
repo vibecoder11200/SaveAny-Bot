@@ -339,10 +339,13 @@ func (s *server) changePassword(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) sessionCleanup(ctx context.Context) {
-	if err := database.DeleteExpiredWebSessions(ctx); err != nil {
-		log.FromContext(ctx).Warnf("Failed to delete expired web sessions: %v", err)
+	sweep := func() {
+		if err := database.DeleteExpiredWebSessions(ctx); err != nil {
+			log.FromContext(ctx).Warnf("Failed to delete expired web sessions: %v", err)
+		}
+		s.logins.cleanup(loginLimiterTTL)
 	}
-	s.logins.cleanup(loginLimiterTTL)
+	sweep()
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
 	for {
@@ -350,10 +353,7 @@ func (s *server) sessionCleanup(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := database.DeleteExpiredWebSessions(ctx); err != nil {
-				log.FromContext(ctx).Warnf("Failed to delete expired web sessions: %v", err)
-			}
-			s.logins.cleanup(loginLimiterTTL)
+			sweep()
 		}
 	}
 }

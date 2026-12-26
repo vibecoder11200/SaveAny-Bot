@@ -137,8 +137,6 @@ func DownloadToCache(
 	return nil
 }
 
-// CleanupCache removes cached files, resume bitmaps, and any persisted relay
-// message associated with cachePath.
 // CleanupDedupedCache removes a downloaded payload the content dedup rejected
 // before any upload, plus its part/resume and relay bookkeeping. The Telegram
 // client, when the task context carries one, lets the relay message be
@@ -151,6 +149,8 @@ func CleanupDedupedCache(ctx context.Context, cachePath string) {
 	CleanupCache(ctx, cachePath)
 }
 
+// CleanupCache removes cached files, resume bitmaps, and any persisted relay
+// message associated with cachePath.
 func CleanupCache(ctx context.Context, cachePath string, clients ...*ext.Context) {
 	if cachePath == "" {
 		return

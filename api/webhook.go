@@ -59,7 +59,7 @@ var webhookClient = func() *http.Client {
 		},
 	}).DialContext
 	return &http.Client{
-		Timeout: 30 * time.Second,
+		Timeout:   30 * time.Second,
 		Transport: transport,
 		// A redirect can bounce an allowed first hop into a forbidden one.
 		CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -98,15 +98,10 @@ func SendWebhook(ctx context.Context, payload *WebhookPayload) {
 	}
 
 	go func() {
-		var logger *log.Logger
-		if ctx != nil {
-			logger = log.FromContext(ctx).With("task_id", payload.TaskID)
-		} else {
-			logger = log.Default().With("task_id", payload.TaskID)
-		}
 		if ctx == nil {
 			ctx = context.Background()
 		}
+		logger := log.FromContext(ctx).With("task_id", payload.TaskID)
 
 		payloadBytes, err := json.Marshal(payload)
 		if err != nil {

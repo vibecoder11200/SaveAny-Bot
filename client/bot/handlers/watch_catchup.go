@@ -259,22 +259,26 @@ func runWatchCatchUpOne(botCtx *ext.Context, uctx *ext.Context, watch *database.
 		default:
 			continue
 		}
-		// Live × catch-up overlap guard: exact per-message claim. A message
-		// the live path already observed is skipped; unrelated older backlog
-		// is never dropped, even when a live post has advanced the cursor far
-		// ahead (the cursor is a high-water mark, not a filter).
-		if !watchLiveSeenSet.claim(watch.ID, int64(msg.ID)) {
-			continue
-		}
+		// The shared intake below claims this message ID, so a message the
+		// live path already observed is dropped there; unrelated older
+		// backlog is never dropped, even when a live post has advanced the
+		// cursor far ahead (the cursor is a high-water mark, not a filter).
 		file, err := tfile.FromMediaMessage(media, uctx.Raw, msg, tfile.WithNameIfEmpty(tgutil.GenFileNameFromMessage(*msg)))
 		if err != nil {
 			logger.Warnf("Watch catch-up: failed to build file from message %d in chat %d: %v", msg.ID, watch.ChatID, err)
 			continue
 		}
-		if gid, grouped := msg.GetGroupedID(); grouped && gid != 0 {
+		// A live-claimed message will be dropped by the intake; do not count
+		// it as backfill work (the counter gates the cursor advance and the
+		// summary). The check is advisory: if the live path claims the ID in
+		// the meantime, the intake still deduplicates it.
+		alreadyLive := watchLiveSeenSet.held(watch.ID, int64(msg.ID))
+		if gid, grouped := msg.GetGroupedID(); grouped && gid != 0 && !alreadyLive {
 			groupFilesFed++
 		}
-		fetched++
+		if !alreadyLive {
+			fetched++
+		}
 		processMediaEventForWatch(botCtx, userclient.MediaMessageEvent{
 			Ctx:       uctx,
 			ChatID:    watch.ChatID,

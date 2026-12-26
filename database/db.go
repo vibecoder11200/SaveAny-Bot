@@ -73,7 +73,8 @@ func Init(ctx context.Context, path string) {
 }
 
 // forkSchemaMissing reports whether any fork table, column or partial index is
-// absent. Exposed to tests so the idempotency claim is asserted, not assumed.
+// absent. Split out of EnsureForkSchema so tests can assert that the repair
+// really closes the gap.
 func forkSchemaMissing(ctx context.Context) bool {
 	m := db.WithContext(ctx).Migrator()
 	return !m.HasTable(&SavedFileDedup{}) ||

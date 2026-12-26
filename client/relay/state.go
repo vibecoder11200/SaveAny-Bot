@@ -111,11 +111,8 @@ func CleanupResumeStateAny(ctx context.Context, clients []*ext.Context, statePat
 	}
 	var lastErr error
 	for _, client := range ordered {
-		if err := deleteRelayMessage(ctx, client, state.RelayChatID, state.RelayMessageID); err == nil {
-			lastErr = nil
+		if lastErr = deleteRelayMessage(ctx, client, state.RelayChatID, state.RelayMessageID); lastErr == nil {
 			break
-		} else {
-			lastErr = err
 		}
 	}
 	if lastErr != nil {

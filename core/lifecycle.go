@@ -35,12 +35,10 @@ func runTask(ctx context.Context, qtask *queue.Task[Executable]) {
 	})
 	if err != nil {
 		logger.Errorf("Failed to start task %s: %v", qtask.ID, err)
-		// A cancellation may have landed while the transition failed; clean
-		// terminal artifacts rather than leaving upload staging behind.
-		cleanupTerminalTask(recordCtx, qtask.ID, qtask.Data)
-		return
 	}
-	if !started {
+	// A cancellation may have landed while the transition failed; clean
+	// terminal artifacts rather than leaving upload staging behind.
+	if err != nil || !started {
 		cleanupTerminalTask(recordCtx, qtask.ID, qtask.Data)
 		return
 	}
@@ -228,23 +226,16 @@ func CancelTask(ctx context.Context, id string) error {
 	return nil
 }
 
+// cleanupTerminalTask releases the artifacts of a task whose record reached a
+// terminal status. Failed and partial results release them too: resume only
+// replays Queued records, and retry rebuilds elements under fresh IDs, so
+// nothing can ever reuse them.
 func cleanupTerminalTask(ctx context.Context, taskID string, task Executable) {
 	record, err := database.GetTaskRecord(ctx, taskID)
-	if err != nil {
+	if err != nil || !taskstatus.Status(record.Status).IsTerminal() {
 		return
 	}
-	status := taskstatus.Status(record.Status)
-	if !status.IsTerminal() {
-		return
-	}
-	// Every terminal task type that registers a cleaner (tgfiles) or owns
-	// staging (upload) must release its artifacts, including failed and
-	// partial results: resume only replays Queued records, and retry rebuilds
-	// elements under fresh IDs, so nothing can ever reuse them.
-	taskType := tasktype.TaskType(record.Type)
-	if taskType == tasktype.TaskTypeUpload || artifactCleanerFor(taskType) != nil {
-		cleanupTaskArtifacts(ctx, record, task)
-	}
+	cleanupTaskArtifacts(ctx, record, task)
 }
 
 func CleanupTaskArtifacts(ctx context.Context, record *database.TaskRecord) {
@@ -255,11 +246,12 @@ func cleanupTaskArtifacts(ctx context.Context, record *database.TaskRecord, task
 	if record == nil {
 		return
 	}
-	if cleaner := artifactCleanerFor(tasktype.TaskType(record.Type)); cleaner != nil {
+	taskType := tasktype.TaskType(record.Type)
+	if cleaner := artifactCleanerFor(taskType); cleaner != nil {
 		cleaner(ctx, record, task)
 		return
 	}
-	if record.Type != tasktype.TaskTypeUpload.String() {
+	if taskType != tasktype.TaskTypeUpload {
 		return
 	}
 	var spec taskspec.Upload

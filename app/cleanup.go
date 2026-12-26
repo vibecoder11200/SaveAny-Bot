@@ -101,12 +101,13 @@ func cleanupStaging(ctx context.Context) {
 			continue
 		}
 		record, err := database.GetTaskRecord(ctx, entry.Name())
-		switch {
-		case err == nil && record != nil &&
-			(record.Status == taskstatus.Queued.String() || record.Status == taskstatus.Running.String()):
-			continue
-		case err != nil && !database.IsNotFound(err):
+		if err != nil && !database.IsNotFound(err) {
 			// Unknown record state: do not delete.
+			continue
+		}
+		if err == nil && record != nil &&
+			(record.Status == taskstatus.Queued.String() || record.Status == taskstatus.Running.String()) {
+			// A live upload keeps its payload for resume.
 			continue
 		}
 		if err := upload.RemoveStaging(root, entry.Name()); err != nil {

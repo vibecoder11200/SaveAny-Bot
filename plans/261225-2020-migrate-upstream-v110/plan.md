@@ -1,7 +1,7 @@
 ---
 title: "migrate-upstream-v1.1.0"
 description: "Merge upstream SaveAny-Bot v1.1.0 into the fork: adopt the lifecycle rewrite, renumber the schema to v3, integrate merge-forward and web upload, and release v1.1.0-fork.1."
-status: pending
+status: in_progress
 priority: P1
 effort: "56h (~7d)"
 branch: "migrate/upstream-v1.1.0 (created from main in Phase 1)"
@@ -36,15 +36,15 @@ Research report: [reports/researcher-261226-upstream-drift-beta9-to-v1.1.0.md](.
 
 | # | Phase | Effort | Depends on | Status |
 |---|-------|--------|------------|--------|
-| 1 | [Merge & Conflict Resolution](./phase-01-start.md) | 9h | — | Pending |
-| 2 | [Core Lifecycle & Cleanup](./phase-02-core-lifecycle-and-cleanup.md) | 6h | 1 | Pending |
-| 3 | [Merge-Forward Integration](./phase-03-merge-forward-integration.md) | 6h | 1 | Pending |
-| 4 | [Web Upload Integration](./phase-04-web-upload-integration.md) | 6h | 1 | Pending |
-| 5 | [Upstream Fix Verification](./phase-05-upstream-fix-verification.md) | 5h | 1 | Pending |
-| 6 | [Test Matrix & Windows](./phase-06-test-matrix-and-windows.md) | 4h | 2, 3, 4, 5 | Pending |
-| 7 | [Production DB Rehearsal](./phase-07-production-db-rehearsal.md) | 5h | 6 | Pending |
-| 8 | [Docs & Release](./phase-08-docs-and-release.md) | 7h | 6, 7 | Pending |
-| 9 | [Post-Cook Review](./phase-09-post-cook-review.md) | 8h | 8 | Pending |
+| 1 | [Merge & Conflict Resolution](./phase-01-start.md) | 9h | — | Done |
+| 2 | [Core Lifecycle & Cleanup](./phase-02-core-lifecycle-and-cleanup.md) | 6h | 1 | Done |
+| 3 | [Merge-Forward Integration](./phase-03-merge-forward-integration.md) | 6h | 1 | Done |
+| 4 | [Web Upload Integration](./phase-04-web-upload-integration.md) | 6h | 1 | Done |
+| 5 | [Upstream Fix Verification](./phase-05-upstream-fix-verification.md) | 5h | 1 | Done |
+| 6 | [Test Matrix & Windows](./phase-06-test-matrix-and-windows.md) | 4h | 2, 3, 4, 5 | Done |
+| 7 | [Production DB Rehearsal](./phase-07-production-db-rehearsal.md) | 5h | 6 | Done (synthetic; production copy is a cutover precondition) |
+| 8 | [Docs & Release](./phase-08-docs-and-release.md) | 7h | 6, 7 | Done except tag/push (user-gated) |
+| 9 | [Post-Cook Review](./phase-09-post-cook-review.md) | 8h | 8 | In progress (fixes committed; final matrix pending) |
 
 ## Dependencies
 
