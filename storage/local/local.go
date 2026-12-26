@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/charmbracelet/log"
 	"github.com/krau/SaveAny-Bot/common/utils/fsutil"
@@ -144,13 +146,15 @@ func (l *Local) SaveWithPath(ctx context.Context, r io.Reader, storagePath strin
 			return "", err
 		}
 		removeTemp = false
-		return clean, nil
+		// Persisted/API-visible paths use the repository's slash convention;
+		// the OS-native form stays internal to the os.Root calls above.
+		return filepath.ToSlash(clean), nil
 	}
 	if err := storagetypes.Publish(ctx, func() error { return root.Rename(tempPath, clean) }); err != nil {
 		return "", err
 	}
 	removeTemp = false
-	return clean, nil
+	return filepath.ToSlash(clean), nil
 }
 
 type contextReader struct {
@@ -165,6 +169,22 @@ func (r contextReader) Read(p []byte) (int, error) {
 	return r.r.Read(p)
 }
 
+// publishStripes serialise the no-replace fallback per destination inside this
+// process: Lstat followed by Rename is not atomic, and os.Root.Rename replaces
+// an existing target on Windows. Cross-process races remain, but all task
+// workers share this process, which is the run that could clobber.
+var publishStripes [64]sync.Mutex
+
+func publishStripe(root *os.Root, storagePath string) *sync.Mutex {
+	h := fnv.New32a()
+	if root != nil {
+		_, _ = h.Write([]byte(root.Name()))
+	}
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(storagePath))
+	return &publishStripes[h.Sum32()%uint32(len(publishStripes))]
+}
+
 func (l *Local) publishNoReplace(root *os.Root, tempPath, storagePath string, link func(string, string) error) error {
 	err := link(tempPath, storagePath)
 	if err == nil {
@@ -176,7 +196,11 @@ func (l *Local) publishNoReplace(root *os.Root, tempPath, storagePath string, li
 
 	// Hard links are unavailable on some FUSE filesystems, including rclone
 	// mounts. Same-directory rename remains supported there, so use it after
-	// confirming the target did not appear after UniquePath ran.
+	// confirming the target did not appear after UniquePath ran. The stripe
+	// lock makes the check+rename atomic for this process.
+	stripe := publishStripe(root, storagePath)
+	stripe.Lock()
+	defer stripe.Unlock()
 	if _, statErr := root.Lstat(storagePath); statErr == nil {
 		return storagetypes.ErrAlreadyExists
 	} else if !errors.Is(statErr, os.ErrNotExist) {

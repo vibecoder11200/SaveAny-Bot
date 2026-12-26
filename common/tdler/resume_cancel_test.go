@@ -1,6 +1,7 @@
 package tdler
 
 import (
+	"errors"
 	"context"
 	"os"
 	"path/filepath"
@@ -119,7 +120,7 @@ func TestDownloadResumable_CancelThenResume(t *testing.T) {
 		cancel()
 	}()
 
-	err := DownloadResumable(ctx, file, partFile, 1, bitmapPath, nil)
+	err := DownloadResumable(ctx, file, partFile, 1, bitmapPath, nil, partFile.Sync)
 	if err == nil {
 		t.Fatal("expected cancellation error from the first leg")
 	}
@@ -144,7 +145,7 @@ func TestDownloadResumable_CancelThenResume(t *testing.T) {
 		t.Fatalf("reopen part file: %v", openErr)
 	}
 	defer resumed.Close()
-	if err := DownloadResumable(context.Background(), file2, resumed, 1, bitmapPath, nil); err != nil {
+	if err := DownloadResumable(context.Background(), file2, resumed, 1, bitmapPath, nil, resumed.Sync); err != nil {
 		t.Fatalf("resume leg failed: %v", err)
 	}
 	if got := stub2.callCount(0); got != 0 {
@@ -162,5 +163,47 @@ func TestDownloadResumable_CancelThenResume(t *testing.T) {
 	}
 	if final[0] != 1 || final[partSize] != 2 {
 		t.Fatal("final block contents wrong after resume")
+	}
+}
+
+// TestBitmapRequiresDataSyncBeforeMarking proves the zero-hole guarantee: a
+// block is never recorded as complete unless the data file was synced first.
+// A failing sync leaves the bitmap all-missing, so the next run re-downloads.
+func TestBitmapRequiresDataSyncBeforeMarking(t *testing.T) {
+	partSize := int64(tglimit.MaxPartSize)
+	dir := t.TempDir()
+	partPath := filepath.Join(dir, "f.part")
+	bitmapPath := partPath + ".bitmap"
+
+	file := newGuardFakeFile(&stubChunkClient{calls: map[int64]int{}}, partSize)
+	partFile, err := os.OpenFile(partPath, os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		t.Fatalf("open part file: %v", err)
+	}
+	defer partFile.Close()
+
+	syncErr := errors.New("sync unavailable")
+	err = DownloadResumable(context.Background(), file, partFile, 1, bitmapPath, nil, func() error { return syncErr })
+	if !errors.Is(err, syncErr) {
+		t.Fatalf("DownloadResumable = %v, want the sync error", err)
+	}
+	bm, err := loadResumeBitmap(bitmapPath)
+	if err != nil {
+		t.Fatalf("load bitmap: %v", err)
+	}
+	if bm == nil {
+		t.Fatal("bitmap missing after a failed run")
+	}
+	if missing := bm.missingBlocks(); len(missing) != 2 {
+		t.Fatalf("missing blocks = %v, want both blocks: a marker was persisted without a successful data sync", missing)
+	}
+
+	// The next run must re-fetch both blocks (nothing was marked complete).
+	resume := &stubChunkClient{calls: map[int64]int{}}
+	if err := DownloadResumable(context.Background(), newGuardFakeFile(resume, partSize), partFile, 1, bitmapPath, nil, partFile.Sync); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	if resume.callCount(0) != 1 || resume.callCount(partSize) != 1 {
+		t.Fatalf("resume calls = %v, want both blocks re-fetched", resume.calls)
 	}
 }

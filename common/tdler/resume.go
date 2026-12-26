@@ -190,16 +190,24 @@ func (b *resumeBitmap) saveLocked(path string) error {
 	return os.Rename(tmp, path)
 }
 
-func (b *resumeBitmap) markAndSave(block int, path string) error {
+// markAndSave records a completed block and persists the bitmap at most once
+// per second or every 16 blocks. syncData must make the block's bytes durable
+// BEFORE the marker is written: otherwise a power loss can leave the bitmap
+// claiming blocks whose data pages were never flushed, and resume would skip
+// them as complete (a silent zero-hole). A crash between the write and the
+// synced save only re-downloads those blocks.
+func (b *resumeBitmap) markAndSave(block int, path string, syncData func() error) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.markDone(block)
 	b.dirty++
-	// Persist at most once per second or every 16 completed blocks. A crash
-	// between saves only re-downloads the unwritten tail; it cannot mark
-	// missing data as complete.
 	if b.dirty < 16 && !b.lastSave.IsZero() && time.Since(b.lastSave) < time.Second {
 		return nil
+	}
+	if syncData != nil {
+		if err := syncData(); err != nil {
+			return fmt.Errorf("sync data before resume bitmap: %w", err)
+		}
 	}
 	if err := b.saveLocked(path); err != nil {
 		return err
@@ -209,11 +217,16 @@ func (b *resumeBitmap) markAndSave(block int, path string) error {
 	return nil
 }
 
-func (b *resumeBitmap) flush(path string) error {
+func (b *resumeBitmap) flush(path string, syncData func() error) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.dirty == 0 {
 		return nil
+	}
+	if syncData != nil {
+		if err := syncData(); err != nil {
+			return fmt.Errorf("sync data before resume bitmap: %w", err)
+		}
 	}
 	if err := b.saveLocked(path); err != nil {
 		return err
@@ -409,6 +422,7 @@ func DownloadResumable(
 	threads int,
 	bitmapPath string,
 	meter *dlutil.FloodWaitMeter,
+	syncData func() error,
 ) error {
 	if file.Size() <= 0 {
 		return fmt.Errorf("resumable download requires a known size")
@@ -484,11 +498,11 @@ func DownloadResumable(
 			if n != len(data) {
 				return fmt.Errorf("write chunk at offset %d: short write %d/%d", offset, n, len(data))
 			}
-			return bm.markAndSave(block, bitmapPath)
+			return bm.markAndSave(block, bitmapPath, syncData)
 		})
 	}
 	err = eg.Wait()
-	if flushErr := bm.flush(bitmapPath); flushErr != nil {
+	if flushErr := bm.flush(bitmapPath, syncData); flushErr != nil {
 		return flushErr
 	}
 	if err != nil {

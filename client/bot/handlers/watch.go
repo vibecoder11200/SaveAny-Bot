@@ -342,6 +342,7 @@ type watchMediaGroupHandler struct {
 	timers    map[int64]map[uint]*time.Timer
 	callbacks map[int64]map[uint]func([]tfile.TGFileMessage)
 	deadlines map[int64]map[uint]time.Time // absolute flush deadline set at the first buffered file
+	backfill  map[int64]map[uint]bool      // buffer contains catch-up members
 	mu        sync.Mutex
 }
 
@@ -350,6 +351,7 @@ var watchMediaGroupMgr = &watchMediaGroupHandler{
 	timers:    make(map[int64]map[uint]*time.Timer),
 	callbacks: make(map[int64]map[uint]func([]tfile.TGFileMessage)),
 	deadlines: make(map[int64]map[uint]time.Time),
+	backfill:  make(map[int64]map[uint]bool),
 }
 
 // Buffer hardening bounds. The per-(chat, user) timer resets on every
@@ -383,8 +385,8 @@ func ensureUserMap[V any](outer map[int64]map[uint]V, chatID int64) {
 	}
 }
 
-func (w *watchMediaGroupHandler) addFile(chatID int64, userID uint, file tfile.TGFileMessage, timeout time.Duration, callback func([]tfile.TGFileMessage)) {
-	if w.addFileLocked(chatID, userID, file, timeout, callback) {
+func (w *watchMediaGroupHandler) addFile(chatID int64, userID uint, file tfile.TGFileMessage, timeout time.Duration, callback func([]tfile.TGFileMessage), live bool) {
+	if w.addFileLocked(chatID, userID, file, timeout, callback, live) {
 		// Cap reached: flush synchronously, outside the lock (take()
 		// re-acquires it).
 		files, cb := w.take(chatID, userID)
@@ -394,7 +396,7 @@ func (w *watchMediaGroupHandler) addFile(chatID int64, userID uint, file tfile.T
 	}
 }
 
-func (w *watchMediaGroupHandler) addFileLocked(chatID int64, userID uint, file tfile.TGFileMessage, timeout time.Duration, callback func([]tfile.TGFileMessage)) (overflow bool) {
+func (w *watchMediaGroupHandler) addFileLocked(chatID int64, userID uint, file tfile.TGFileMessage, timeout time.Duration, callback func([]tfile.TGFileMessage), live bool) (overflow bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
@@ -402,6 +404,7 @@ func (w *watchMediaGroupHandler) addFileLocked(chatID int64, userID uint, file t
 	ensureUserMap(w.timers, chatID)
 	ensureUserMap(w.callbacks, chatID)
 	ensureUserMap(w.deadlines, chatID)
+	ensureUserMap(w.backfill, chatID)
 
 	// The live listener and the boot catch-up feed the same buffer
 	// concurrently; a message buffered twice would end up twice inside ONE
@@ -422,6 +425,11 @@ func (w *watchMediaGroupHandler) addFileLocked(chatID int64, userID uint, file t
 
 	w.groups[chatID][userID] = append(w.groups[chatID][userID], file)
 	w.callbacks[chatID][userID] = callback
+	if !live {
+		// Catch-up contributes to this buffer; FlushChat may force it out
+		// without waiting for a live event that may never come.
+		w.backfill[chatID][userID] = true
+	}
 
 	if _, exists := w.deadlines[chatID][userID]; !exists {
 		w.deadlines[chatID][userID] = time.Now().Add(watchGroupDeadlineMult * timeout)
@@ -452,6 +460,7 @@ func (w *watchMediaGroupHandler) take(chatID int64, userID uint) ([]tfile.TGFile
 	delete(w.groups[chatID], userID)
 	delete(w.callbacks[chatID], userID)
 	delete(w.deadlines[chatID], userID)
+	delete(w.backfill[chatID], userID)
 	if timer, exists := w.timers[chatID][userID]; exists {
 		timer.Stop()
 		delete(w.timers[chatID], userID)
@@ -468,18 +477,23 @@ func (w *watchMediaGroupHandler) take(chatID int64, userID uint) ([]tfile.TGFile
 	if len(w.deadlines[chatID]) == 0 {
 		delete(w.deadlines, chatID)
 	}
+	if len(w.backfill[chatID]) == 0 {
+		delete(w.backfill, chatID)
+	}
 	return files, callback
 }
 
-// FlushChat force-flushes every buffered media group of a chat, as if the
-// group timers had fired. The boot catch-up calls it after backfilling a
-// watch so a straddled album is not kept waiting for a live event that may
-// never come.
+// FlushChat force-flushes the buffered media groups of a chat that contain
+// catch-up members, as if the group timers had fired. Groups built only by
+// the live listener are left to their timers: flushing them mid-arrival would
+// split an album into two tasks.
 func (w *watchMediaGroupHandler) FlushChat(chatID int64) {
 	w.mu.Lock()
 	userIDs := make([]uint, 0, len(w.groups[chatID]))
 	for userID := range w.groups[chatID] {
-		userIDs = append(userIDs, userID)
+		if w.backfill[chatID][userID] {
+			userIDs = append(userIDs, userID)
+		}
 	}
 	w.mu.Unlock()
 	for _, userID := range userIDs {
@@ -713,7 +727,7 @@ func processMediaEventForWatch(botCtx *ext.Context, event userclient.MediaMessag
 		watchMediaGroupMgr.addFile(event.ChatID, watch.UserID, file, time.Duration(max(config.C().Telegram.MediaGroupTimeout, 1))*
 			time.Second, func(files []tfile.TGFileMessage) {
 			processWatchMediaGroup(ctx, botCtx, watch, user, files, opts)
-		})
+		}, opts.live)
 		return
 	}
 	// Singles: the msgre filter applies per file.

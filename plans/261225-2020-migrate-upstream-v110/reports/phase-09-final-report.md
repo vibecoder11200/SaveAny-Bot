@@ -72,16 +72,21 @@ the resolved files. Findings, dispositions and evidence live in
    rehearsed on a production-shaped DB created by the pre-merge binary
    ([phase-07-db-rehearsal.md](./phase-07-db-rehearsal.md)). Repeating it on a copy of
    the real DB is a hard cutover precondition.
-2. **M9 resume bitmap fsync** — block-completion markers can be durable before the
-   data pages on power loss (silent zero-hole). Needs a file-sync design change.
-3. **L2 local publish TOCTOU** — no-replace falls back to an unchecked rename on
-   hardlink-less filesystems.
-4. **L4 Windows path separators** — local storage returns OS-native separators in
-   persisted task paths; the e2e normalizes.
-5. **L9 catch-up flush** — `FlushChat` can split a live album that is still inside
-   its arrival window during boot backfill.
-6. **gotd 0.180 real-client behavior** — unit/e2e fakes cannot cover every Telegram
+2. **gotd 0.180 real-client behavior** — unit/e2e fakes cannot cover every Telegram
    RPC shape; smoke the release image with a test bot before announcing.
-7. **Release push/tag** — `v1.1.0-fork.1` tag and GitHub/Docker publication await the
-   user's explicit go-ahead; workflows are fixed to publish it as a non-prerelease
-   release on the fork registry.
+3. **micro/pico images** — built and smoke-tested locally; not pushed (manual step).
+
+### Post-release fixes (not in `v1.1.0-fork.1`)
+
+Four deferred findings were fixed after the tag, on `main`:
+
+- **M9** resume-bitmap durability: the data file is synced before a block marker is
+  persisted (`TestBitmapRequiresDataSyncBeforeMarking`).
+- **L2** local no-replace TOCTOU: striped lock around the fallback
+  `Lstat`+`Rename` (`TestPublishNoReplaceSerializesFallback`).
+- **L4** Windows separators: local storage returns slash-form paths
+  (`TestLocalSaveReturnsSlashPath`).
+- **L9** catch-up flush: only buffers containing backfill members are force-flushed
+  (`TestFlushChatOnlyFlushesCatchUpBuffers`).
+
+A `v1.1.0-fork.2` tag from current `main` would ship these.

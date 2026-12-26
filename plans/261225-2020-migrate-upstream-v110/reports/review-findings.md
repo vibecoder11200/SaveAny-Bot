@@ -75,8 +75,14 @@ re-fetches) and upload staging is already gone when the enqueue report fails.
 | L6 | Fixed | merge-forward doc uses PUT. |
 | L7 | Fixed | `ErrSkippedLarge` moved next to `ErrUploadSkipped`; CLI exit behavior documented en/zh. |
 | L8 | Fixed | Empty per-chat `deadlines` maps are dropped. |
-| M9 | Deferred | Resume-bitmap fsync ordering needs a file-sync design change; recorded as residual risk (silent zero-hole on power loss). |
+| M9 | Fixed | `markAndSave`/`flush` sync the data file before persisting the bitmap; `TestBitmapRequiresDataSyncBeforeMarking` proves a failed sync leaves every block missing (re-downloaded), never marked complete. |
 | M12 | External | Production DB copy was not on this machine; the upgrader must repeat the rehearsal on the real copy before cutover (hard precondition). |
-| L2 | Deferred | Local no-replace TOCTOU on hardlink-less filesystems; in-process publishes are rare and the rename fallback is documented. |
-| L4 | Deferred | Windows separators in persisted task paths: the e2e normalizes; normalizing at the storage boundary changes the `/history` contract and is left as a follow-up. |
-| L9 | Deferred | Catch-up `FlushChat` can split a live album arriving during backfill; needs buffer tagging, low impact. |
+| L2 | Fixed | 64-way striped mutex serialises the `Lstat`+`Rename` fallback per destination; `TestPublishNoReplaceSerializesFallback` forces the race with a barrier and asserts one winner + one `ErrAlreadyExists`. |
+| L4 | Fixed | Local storage returns `filepath.ToSlash(clean)`; persisted task/ledger paths now use the repository's slash convention. `TestLocalSaveReturnsSlashPath` (Windows-aware). |
+| L9 | Fixed | Buffers record whether any member came from backfill; `FlushChat` flushes only those. `TestFlushChatOnlyFlushesCatchUpBuffers` covers live-only, backfill-only and mixed buffers. |
+
+## Post-release follow-up (fork.2 candidate)
+
+The four findings above (M9, L2, L4, L9) were fixed on `main` after
+`v1.1.0-fork.1` was tagged; the published release does **not** include them.
+A `v1.1.0-fork.2` tag from the current `main` would carry the fixes.

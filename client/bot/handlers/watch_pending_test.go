@@ -72,12 +72,13 @@ func TestWatchMediaGroupBufferCapForcesFlush(t *testing.T) {
 		timers:    make(map[int64]map[uint]*time.Timer),
 		callbacks: make(map[int64]map[uint]func([]tfile.TGFileMessage)),
 		deadlines: make(map[int64]map[uint]time.Time),
+		backfill:  make(map[int64]map[uint]bool),
 	}
 	flushed := make(chan int, 2)
 	for i := 0; i < watchMediaGroupMaxFiles; i++ {
 		mgr.addFile(2001, 9, groupFileWithID(t, "", fmt.Sprintf("cap-%d.jpg", i), 1, 100+i), time.Minute, func(files []tfile.TGFileMessage) {
 			flushed <- len(files)
-		})
+		}, true)
 	}
 	select {
 	case n := <-flushed:

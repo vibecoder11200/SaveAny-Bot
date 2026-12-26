@@ -94,6 +94,7 @@ func DownloadToCache(
 		downloadThreads(file),
 		ResumeStatePath(partPath),
 		meter,
+		partFile.Sync,
 	)
 	if downloadErr != nil {
 		// Keep the relay message and sidecar so a later run can reuse them.
@@ -102,8 +103,11 @@ func DownloadToCache(
 	if cleanup != nil {
 		defer cleanup(ctx)
 	}
-	// 落盘后再关闭并 rename: 确保位图标记的字节确实持久, 掉电后不会
-	// 出现 "位图完整但数据页丢失" 的零字节洞。
+	// The bitmap is saved only after its blocks are synced (see markAndSave),
+	// so this final sync covers the last batch before the rename. Without that
+	// ordering a power loss could leave the bitmap complete while data pages
+	// are missing. The sync below still runs for the final close. 
+
 	if err := partFile.Sync(); err != nil {
 		return errors.Join(fmt.Errorf("failed to sync cache file: %w", err), partFile.Close())
 	}

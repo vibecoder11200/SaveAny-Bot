@@ -255,11 +255,11 @@ func TestWatchMediaGroupBufferDedupsMessageIDs(t *testing.T) {
 	file := buildGroupFile(t, "", "dup.jpg", 42)
 	watchMediaGroupMgr.addFile(1001, 7, file, 50*time.Millisecond, func(files []tfile.TGFileMessage) {
 		done <- files
-	})
+	}, false)
 	// The same message re-fed by the overlapping catch-up path.
 	watchMediaGroupMgr.addFile(1001, 7, file, 50*time.Millisecond, func(files []tfile.TGFileMessage) {
 		t.Error("second registration must not restart or own the flush")
-	})
+	}, false)
 	select {
 	case files := <-done:
 		if len(files) != 1 {
@@ -272,7 +272,7 @@ func TestWatchMediaGroupBufferDedupsMessageIDs(t *testing.T) {
 	flushed := make(chan int, 1)
 	watchMediaGroupMgr.addFile(1001, 7, groupFileWithID(t, "", "other.jpg", 42, 556), 50*time.Millisecond, func(files []tfile.TGFileMessage) {
 		flushed <- len(files)
-	})
+	}, false)
 	watchMediaGroupMgr.FlushChat(1001)
 	select {
 	case n := <-flushed:
@@ -341,7 +341,7 @@ func TestWatchMediaGroupBufferInterleavedWriters(t *testing.T) {
 	register := func(f tfile.TGFileMessage) {
 		watchMediaGroupMgr.addFile(2002, 8, f, time.Hour, func(got []tfile.TGFileMessage) {
 			flushed <- len(got)
-		})
+		}, false)
 	}
 	var wg sync.WaitGroup
 	for g := 0; g < 2; g++ {
@@ -453,5 +453,41 @@ func TestBackfillBelowLiveCursorIsNotSkipped(t *testing.T) {
 	processMediaEventForWatch(botCtx, event, &watch, watchIntakeOpts{live: false})
 	if !watchLiveSeenSet.held(watch.ID, 800) {
 		t.Fatal("backfill message below the live cursor was skipped; the offline backlog would be lost")
+	}
+}
+
+// TestFlushChatOnlyFlushesCatchUpBuffers proves the boot catch-up cannot split
+// a live album: force-flushing is limited to buffers that received backfill
+// members, while a purely live buffer keeps its own timer.
+func TestFlushChatOnlyFlushesCatchUpBuffers(t *testing.T) {
+	const userID = 4242
+	liveChat, backfillChat, mixedChat := int64(99001), int64(99002), int64(99003)
+	t.Cleanup(func() {
+		for _, chatID := range []int64{liveChat, backfillChat, mixedChat} {
+			watchMediaGroupMgr.take(chatID, userID)
+		}
+	})
+
+	liveCalls, backfillCalls, mixedCalls := 0, 0, 0
+	watchMediaGroupMgr.addFile(liveChat, userID, groupFileWithID(t, "", "live.jpg", 0, 1), time.Hour,
+		func([]tfile.TGFileMessage) { liveCalls++ }, true)
+	watchMediaGroupMgr.addFile(backfillChat, userID, groupFileWithID(t, "", "backfill.jpg", 0, 2), time.Hour,
+		func([]tfile.TGFileMessage) { backfillCalls++ }, false)
+	watchMediaGroupMgr.addFile(mixedChat, userID, groupFileWithID(t, "", "m1.jpg", 0, 3), time.Hour,
+		func([]tfile.TGFileMessage) { mixedCalls++ }, true)
+	watchMediaGroupMgr.addFile(mixedChat, userID, groupFileWithID(t, "", "m2.jpg", 0, 4), time.Hour,
+		func([]tfile.TGFileMessage) { mixedCalls++ }, false)
+
+	watchMediaGroupMgr.FlushChat(liveChat)
+	if liveCalls != 0 {
+		t.Fatalf("FlushChat flushed a live-only buffer %d time(s); an in-flight live album would be split", liveCalls)
+	}
+	watchMediaGroupMgr.FlushChat(backfillChat)
+	if backfillCalls != 1 {
+		t.Fatalf("FlushChat backfill calls = %d, want 1", backfillCalls)
+	}
+	watchMediaGroupMgr.FlushChat(mixedChat)
+	if mixedCalls != 1 {
+		t.Fatalf("FlushChat mixed-buffer calls = %d, want 1 (a backfill member must force the flush)", mixedCalls)
 	}
 }

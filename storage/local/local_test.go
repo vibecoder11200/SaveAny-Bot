@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	configstorage "github.com/krau/SaveAny-Bot/config/storage"
@@ -255,5 +256,82 @@ func TestLocalPublishFallbackDoesNotOverwrite(t *testing.T) {
 	}
 	if string(got) != "original" {
 		t.Fatalf("existing file = %q, want original", got)
+	}
+}
+
+// TestPublishNoReplaceSerializesFallback proves the hardlink-less fallback is
+// atomic within this process: with both calls inside the Lstat+Rename window
+// (forced by a barrier inside the failing link), exactly one publish wins and
+// the other reports ErrAlreadyExists instead of clobbering the first file.
+func TestPublishNoReplaceSerializesFallback(t *testing.T) {
+	l := newTestLocal(t)
+	base := l.config.BasePath
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		t.Fatalf("open root: %v", err)
+	}
+	defer root.Close()
+
+	for _, name := range []string{".a.part", ".b.part"} {
+		if err := os.WriteFile(filepath.Join(base, name), []byte(name), 0o600); err != nil {
+			t.Fatalf("seed %s: %v", name, err)
+		}
+	}
+
+	var barrier sync.WaitGroup
+	barrier.Add(2)
+	link := func(string, string) error {
+		barrier.Done()
+		barrier.Wait()
+		return errors.New("hard links unsupported")
+	}
+	results := make(chan error, 2)
+	for _, tempPath := range []string{".a.part", ".b.part"} {
+		go func(tempPath string) {
+			results <- l.publishNoReplace(root, tempPath, "dest.bin", link)
+		}(tempPath)
+	}
+
+	var ok, exists int
+	for range 2 {
+		switch err := <-results; {
+		case err == nil:
+			ok++
+		case errors.Is(err, storagetypes.ErrAlreadyExists):
+			exists++
+		default:
+			t.Fatalf("publish = %v, want nil or ErrAlreadyExists", err)
+		}
+	}
+	if ok != 1 || exists != 1 {
+		t.Fatalf("publishes: ok=%d exists=%d, want exactly one of each", ok, exists)
+	}
+	data, err := os.ReadFile(filepath.Join(base, "dest.bin"))
+	if err != nil {
+		t.Fatalf("read dest: %v", err)
+	}
+	if string(data) != ".a.part" && string(data) != ".b.part" {
+		t.Fatalf("dest content = %q", data)
+	}
+}
+
+// TestLocalSaveReturnsSlashPath keeps the persisted path contract consistent
+// across platforms: task records, /history and dedup rows use slash form, so
+// the OS-native separator must not leak out of the storage boundary.
+func TestLocalSaveReturnsSlashPath(t *testing.T) {
+	l := newTestLocal(t)
+	got, err := l.SaveWithPath(context.Background(), strings.NewReader("data"), filepath.Join("dir", "file.txt"))
+	if err != nil {
+		t.Fatalf("SaveWithPath: %v", err)
+	}
+	if strings.Contains(got, "\\") {
+		t.Fatalf("returned path = %q, want slash separators", got)
+	}
+	if got != "dir/file.txt" {
+		t.Fatalf("returned path = %q, want dir/file.txt", got)
+	}
+	exists, err := l.Exists(context.Background(), got)
+	if err != nil || !exists {
+		t.Fatalf("Exists(%q) = %v, %v", got, exists, err)
 	}
 }
