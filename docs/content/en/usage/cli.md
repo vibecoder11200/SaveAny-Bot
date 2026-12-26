@@ -84,6 +84,7 @@ Examples:
 - `watch` runs until interrupted (e.g. `Ctrl-C` / `SIGINT`); in-flight uploads are drained before exit.
 - Retries follow the global `retry` value from Settings, with `--retry-delay` between attempts.
 - Telegram-type storages will start the bot client automatically to perform uploads.
+- A file a Telegram storage skips by its `skip_large` policy is reported as skipped; the command exits non-zero for `upload` (nothing was saved) and continues for `watch`.
 
 {{< hint warning >}}
 `watch` is unrelated to the in-bot `/watch` command (which watches Telegram chats). This subcommand watches a **local filesystem directory** and uploads to a storage backend, independent of Telegram.

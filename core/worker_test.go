@@ -19,10 +19,12 @@ import (
 	"github.com/rs/xid"
 )
 
-// TestAddTaskWithSourceRetainsRecordWhenQueueClosed proves the fork's
-// shutdown corner: a queue.ErrQueueClosed keeps the TaskRecord so resume can
-// re-enqueue the task, while any other Add failure deletes it.
-func TestAddTaskWithSourceRetainsRecordWhenQueueClosed(t *testing.T) {
+// TestAddTaskWithSourceDropsRecordWhenQueueClosed proves the shutdown corner
+// leaves no journal entry: the watch cursor only advances on resolution, so
+// catch-up re-fetches the message; a kept record would let resume replay it
+// too (double save), and upload records could never succeed because staging
+// is removed on the failed enqueue.
+func TestAddTaskWithSourceDropsRecordWhenQueueClosed(t *testing.T) {
 	ctx := t.Context()
 	database.Init(ctx, filepath.Join(t.TempDir(), "retention.db"))
 	t.Cleanup(func() { _ = database.Close() })
@@ -42,14 +44,11 @@ func TestAddTaskWithSourceRetainsRecordWhenQueueClosed(t *testing.T) {
 		t.Fatalf("AddTaskWithSource = %v, want queue.ErrQueueClosed", err)
 	}
 	record, err := database.GetTaskRecord(ctx, id)
-	if err != nil {
-		t.Fatalf("task record dropped on ErrQueueClosed; restart recovery would lose the file: %v", err)
+	if err == nil {
+		t.Fatalf("record %+v survived ErrQueueClosed; resume and catch-up would replay it twice", record)
 	}
-	if record.Status != taskstatus.Queued.String() {
-		t.Errorf("retained record status = %s, want queued", record.Status)
-	}
-	if err := database.DeleteTaskRecord(ctx, id); err != nil {
-		t.Errorf("clean up task record: %v", err)
+	if !database.IsNotFound(err) {
+		t.Fatalf("GetTaskRecord = %v, want not found", err)
 	}
 }
 

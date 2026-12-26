@@ -13,6 +13,7 @@ import (
 	"github.com/krau/SaveAny-Bot/client/relay"
 	"github.com/krau/SaveAny-Bot/common/utils/dlutil"
 	"github.com/krau/SaveAny-Bot/common/utils/fsutil"
+	"github.com/krau/SaveAny-Bot/common/utils/tgutil"
 	"github.com/krau/SaveAny-Bot/config"
 	"github.com/krau/SaveAny-Bot/pkg/tfile"
 	"github.com/krau/mygotg/ext"
@@ -138,6 +139,18 @@ func DownloadToCache(
 
 // CleanupCache removes cached files, resume bitmaps, and any persisted relay
 // message associated with cachePath.
+// CleanupDedupedCache removes a downloaded payload the content dedup rejected
+// before any upload, plus its part/resume and relay bookkeeping. The Telegram
+// client, when the task context carries one, lets the relay message be
+// deleted too.
+func CleanupDedupedCache(ctx context.Context, cachePath string) {
+	if extCtx := tgutil.ExtFromContext(ctx); extCtx != nil {
+		CleanupCache(ctx, cachePath, extCtx)
+		return
+	}
+	CleanupCache(ctx, cachePath)
+}
+
 func CleanupCache(ctx context.Context, cachePath string, clients ...*ext.Context) {
 	if cachePath == "" {
 		return

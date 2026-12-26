@@ -225,17 +225,13 @@ func AddTaskWithSource(ctx context.Context, task Executable, source string) erro
 		if sink != nil {
 			sink.Emit(taskevent.Event{TaskID: task.TaskID(), Phase: taskevent.PhaseDone, Err: err})
 		}
-		// FORK DIVERGENCE (preserve on upstream merges): upstream deletes the
-		// TaskRecord unconditionally here. A queue.ErrQueueClosed is the
-		// shutdown corner: the watch intake has already advanced its cursor
-		// past the event, so deleting the record would lose the file for
-		// good (no record, cursor past it). Keeping the record mirrors the
-		// fork's journal semantics — resume.Run re-queues it next boot.
-		if errors.Is(err, queue.ErrQueueClosed) {
-			logger.Warnf("Queue closed while adding task %s; record kept for restart recovery", task.TaskID())
-			return err
-		}
-		if dbErr := database.DeleteTaskRecord(ctx, task.TaskID()); dbErr != nil {
+		// The watch path advances its cursor only after a message resolves,
+		// so a closed queue leaves the source message re-fetchable by the
+		// next boot's catch-up. Keeping the record would let resume replay
+		// the same message as well — two task IDs, no dedup row yet, one
+		// double save. Upload records are worse: the handler removes staging
+		// when the enqueue report fails, so a kept record can never succeed.
+		if dbErr := database.DeleteTaskRecord(context.WithoutCancel(ctx), task.TaskID()); dbErr != nil {
 			logger.Errorf("Failed to remove task record for %s: %v", task.TaskID(), dbErr)
 		}
 		return err

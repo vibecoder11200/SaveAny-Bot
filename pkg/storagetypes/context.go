@@ -7,6 +7,11 @@ import (
 
 var ErrUploadSkipped = errors.New("storage skipped upload")
 
+// ErrSkippedLarge reports that a storage intentionally dropped a file for
+// exceeding its size limit. Callers must treat it as "not saved": no failure,
+// no retry, and no dedup/ledger record — the content never arrived.
+var ErrSkippedLarge = errors.New("file skipped: larger than storage limit")
+
 type requiredUploadContextKey struct{}
 
 // WithRequiredUpload requests an explicit error if the backend skips the file.

@@ -78,3 +78,28 @@ func TestCleanupCacheRemovesArtifactsAndRelayMessage(t *testing.T) {
 		t.Fatalf("deleted relay messages = %v, want [4321]", deleted)
 	}
 }
+
+// TestCleanupDedupedCacheRemovesPayload proves a dedup-rejected download does
+// not leave the full payload and its resume sidecars behind.
+func TestCleanupDedupedCacheRemovesPayload(t *testing.T) {
+	dir := t.TempDir()
+	cachePath := filepath.Join(dir, "deduped.mp4")
+	partPath := cachePath + ".part"
+	if err := os.WriteFile(cachePath, []byte("full payload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(partPath, []byte("partial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ResumeStatePath(partPath), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	CleanupDedupedCache(context.Background(), cachePath)
+
+	for _, p := range []string{cachePath, partPath, ResumeStatePath(partPath)} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("deduped artifact %s still exists: %v", p, err)
+		}
+	}
+}

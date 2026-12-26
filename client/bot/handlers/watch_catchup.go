@@ -182,6 +182,9 @@ func RunWatchCatchUp(botCtx *ext.Context, fetchResolve func() *ext.Context) {
 func runWatchCatchUpOne(botCtx *ext.Context, uctx *ext.Context, watch *database.WatchChat) (enqueued int) {
 	counters := &watchCatchUpCounters{}
 	defer func() { enqueued = counters.enqueueCount() }()
+	// Claims deduplicate live vs backfill intake; clear this watch's claims
+	// when the run ends so memory stays bounded (catch-up runs once per boot).
+	defer watchLiveSeenSet.reset(watch.ID)
 	logger := log.FromContext(uctx)
 	peer := telegram.ResolveInputPeer(uctx, watch.ChatID)
 	if peer == nil {
@@ -256,11 +259,11 @@ func runWatchCatchUpOne(botCtx *ext.Context, uctx *ext.Context, watch *database.
 		default:
 			continue
 		}
-		// Live × catch-up overlap guard: the live listener advances the
-		// cursor on EVERY observed event before any filter, so anything at
-		// or below the current cursor has already been (or is being)
-		// handled live — feeding it again would duplicate the save.
-		if cur, curOk, err := database.CurrentWatchCursor(uctx, watch.ID); err == nil && curOk && int64(msg.ID) <= cur {
+		// Live × catch-up overlap guard: exact per-message claim. A message
+		// the live path already observed is skipped; unrelated older backlog
+		// is never dropped, even when a live post has advanced the cursor far
+		// ahead (the cursor is a high-water mark, not a filter).
+		if !watchLiveSeenSet.claim(watch.ID, int64(msg.ID)) {
 			continue
 		}
 		file, err := tfile.FromMediaMessage(media, uctx.Raw, msg, tfile.WithNameIfEmpty(tgutil.GenFileNameFromMessage(*msg)))

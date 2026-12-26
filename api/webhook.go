@@ -4,14 +4,81 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"net"
 	"net/http"
+	"net/url"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/charmbracelet/log"
 )
 
-var webhookClient = &http.Client{
-	Timeout: 30 * time.Second,
+// validateWebhookURL accepts only absolute http(s) URLs. The destination is
+// additionally checked at dial time, after DNS resolution, so a hostname
+// cannot point the bot at its own network.
+func validateWebhookURL(raw string) error {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("invalid webhook url: %w", err)
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return fmt.Errorf("webhook url must be http or https")
+	}
+	if parsed.Host == "" {
+		return fmt.Errorf("webhook url has no host")
+	}
+	return nil
+}
+
+// forbiddenWebhookIP reports addresses a task webhook must never reach:
+// loopback, private, link-local (including cloud metadata), multicast and
+// unspecified ranges. The API token is an integration credential, not a
+// licence to probe the operator's network.
+func forbiddenWebhookIP(ip net.IP) bool {
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() || ip.IsInterfaceLocalMulticast() ||
+		ip.IsMulticast() || ip.IsUnspecified()
+}
+
+var webhookClient = func() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DialContext = (&net.Dialer{
+		Timeout: 10 * time.Second,
+		Control: func(_, address string, _ syscall.RawConn) error {
+			host, _, err := net.SplitHostPort(address)
+			if err != nil {
+				return err
+			}
+			ip := net.ParseIP(host)
+			if ip == nil || forbiddenWebhookIP(ip) {
+				return fmt.Errorf("webhook destination %s is not allowed", host)
+			}
+			return nil
+		},
+	}).DialContext
+	return &http.Client{
+		Timeout: 30 * time.Second,
+		Transport: transport,
+		// A redirect can bounce an allowed first hop into a forbidden one.
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}()
+
+// sanitizeWebhook drops a URL that cannot be sent; the task is still created.
+func sanitizeWebhook(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if err := validateWebhookURL(raw); err != nil {
+		log.Warnf("Ignoring task webhook: %v", err)
+		return ""
+	}
+	return raw
 }
 
 func SendWebhook(ctx context.Context, payload *WebhookPayload) {
@@ -25,6 +92,10 @@ func SendWebhook(ctx context.Context, payload *WebhookPayload) {
 	}
 
 	webhookURL := info.Webhook
+	if err := validateWebhookURL(webhookURL); err != nil {
+		log.Default().Warnf("Skipping task webhook: %v", err)
+		return
+	}
 
 	go func() {
 		var logger *log.Logger

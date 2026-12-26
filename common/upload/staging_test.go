@@ -45,3 +45,15 @@ func TestStagingRejectsInvalidIDs(t *testing.T) {
 		}
 	}
 }
+
+func TestStagingRootRequiresConfiguredBase(t *testing.T) {
+	oldCfg := config.C()
+	cfg := oldCfg
+	cfg.Temp.BasePath = "   "
+	config.Set(cfg)
+	t.Cleanup(func() { config.Set(oldCfg) })
+
+	if _, err := StagingRoot(); err == nil {
+		t.Fatal("StagingRoot accepted an empty temp.base_path; it would fall back to a shared temp dir")
+	}
+}

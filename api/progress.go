@@ -69,7 +69,7 @@ func RegisterTask(taskID, taskType, storage, path, title, webhook string) *TaskP
 		Path:      path,
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-		Webhook:   webhook,
+		Webhook:   sanitizeWebhook(webhook),
 	}
 
 	store.mu.Lock()

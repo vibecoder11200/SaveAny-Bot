@@ -137,8 +137,9 @@ jobs:
           SRC_AMD64="${REPO}@${DIGEST_AMD64}"
           SRC_ARM64="${REPO}@${DIGEST_ARM64}"
 
-          if [[ "$VERSION" == *-* ]]; then
+          if [[ "$VERSION" == *-* && "$VERSION" != *-fork.* ]]; then
             # Prereleases must not move stable channels such as latest or 1.0.
+            # Fork releases (v1.1.0-fork.N) are the fork's stable line and do.
             BETA_TAG="v${VERSION%%.*}-beta"
             echo "Prerelease $VERSION: publishing exact, commit, and channel tags"
             TAGS=(

@@ -20,7 +20,9 @@ func openTestDB(t *testing.T) func() {
 	prev := db
 	g, err := gorm.Open(GetDialect(path), &gorm.Config{})
 	if err != nil {
-		t.Skipf("sqlite driver cannot open a database on this platform (pre-existing upstream defect); run with -tags sqlite_glebarez: %v", err)
+		// No skip: a driver that cannot open a temp database is exactly the
+		// silent-green failure this upgrade path must not hide.
+		t.Fatalf("open test database: %v", err)
 	}
 	db = g
 	return func() {
@@ -392,5 +394,16 @@ func TestEnsureForkSchemaAdoptsUpstreamDB(t *testing.T) {
 	// A second boot must be a cheap no-op, not a repair.
 	if err := EnsureForkSchema(ctx); err != nil {
 		t.Fatalf("EnsureForkSchema not idempotent: %v", err)
+	}
+	if forkSchemaMissing(ctx) {
+		t.Fatal("fork schema still reports missing objects after repair; every boot would re-run it")
+	}
+	// The adoption replaces upstream's full unique index with the fork's
+	// partial one (soft-deleted rows must not block a re-watch).
+	if schemaObjectCount(t, ctx, "index", "idx_watch_user_chat") != 0 {
+		t.Error("upstream full watch unique index survived adoption")
+	}
+	if schemaObjectCount(t, ctx, "index", "idx_watch_chats_user_chat_active") != 1 {
+		t.Error("fork partial watch index missing after adoption")
 	}
 }

@@ -72,16 +72,11 @@ func Init(ctx context.Context, path string) {
 	logger.Info("Database initialized")
 }
 
-// EnsureForkSchema repairs a database created by upstream's schema ladder
-// before this fork's objects existed. Upstream v1.1.0 claims schema version 2
-// for users.merge_forward, while the fork claimed version 2 first; a database
-// stamped by upstream therefore reports a version the fork's migrate() treats
-// as applied and would reach EnsureWatchChatUniqueIndex without the fork
-// tables, columns or partial indexes. Each repair step is idempotent, so on a
-// current fork database this is a no-op.
-func EnsureForkSchema(ctx context.Context) error {
+// forkSchemaMissing reports whether any fork table, column or partial index is
+// absent. Exposed to tests so the idempotency claim is asserted, not assumed.
+func forkSchemaMissing(ctx context.Context) bool {
 	m := db.WithContext(ctx).Migrator()
-	missing := !m.HasTable(&SavedFileDedup{}) ||
+	return !m.HasTable(&SavedFileDedup{}) ||
 		!m.HasTable(&TelegramSavedFile{}) ||
 		!m.HasColumn(&User{}, "MediaFilter") ||
 		!m.HasColumn(&WatchChat{}, "MediaType") ||
@@ -91,7 +86,17 @@ func EnsureForkSchema(ctx context.Context) error {
 		!m.HasIndex(&SavedFileDedup{}, "idx_dedup_fileid") ||
 		!m.HasIndex(&SavedFileDedup{}, "idx_dedup_hash") ||
 		!m.HasIndex(&SavedFileDedup{}, "idx_dedup_chat")
-	if !missing {
+}
+
+// EnsureForkSchema repairs a database created by upstream's schema ladder
+// before this fork's objects existed. Upstream v1.1.0 claims schema version 2
+// for users.merge_forward, while the fork claimed version 2 first; a database
+// stamped by upstream therefore reports a version the fork's migrate() treats
+// as applied and would reach EnsureWatchChatUniqueIndex without the fork
+// tables, columns or partial indexes. Each repair step is idempotent, so on a
+// current fork database this is a no-op.
+func EnsureForkSchema(ctx context.Context) error {
+	if !forkSchemaMissing(ctx) {
 		return nil
 	}
 	log.FromContext(ctx).Warn("Database is missing fork schema objects; repairing")

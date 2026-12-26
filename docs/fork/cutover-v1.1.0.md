@@ -21,7 +21,7 @@ Stop the bot first; copying a live SQLite file (or only the `.db` without
 
 ```bash
 systemctl stop saveany-bot            # or: docker compose stop
-sqlite3 "$DATA_DIR/data.db" "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA integrity_check;"
+sqlite3 "$DATA_DIR/saveany.db" "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA integrity_check;"
 cp -a "$DATA_DIR" "$DATA_DIR.v1.1.0-old"
 ```
 
@@ -47,7 +47,7 @@ already included. Keep the config beside the old dir.
 cp -a "$DATA_DIR.v1.1.0-old" "$DATA_DIR.v1.1.0-new"
 # keep absolute config paths valid: either reuse the same paths via a
 # bind/rename at switch time, or edit the copy's config.toml
-./saveany-bot --config "$CONFIG.new"    # DATA_DIR pointed at .v1.1.0-new
+./saveany-bot --data-dir "$DATA_DIR.v1.1.0-new" --config "$CONFIG.new"
 ```
 
 Watch the boot log for `Database initialized` and no migration error. The

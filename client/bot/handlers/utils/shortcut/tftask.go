@@ -282,41 +282,61 @@ func CreateAndAddBatchTGFileTaskWithOptions(ctx *ext.Context, userID, chatID int
 			elems = append(elems, *elem)
 			continue
 		}
-		// 对于需要新建目录的文件, 将第一个文件的文件名(去除扩展名)作为目录名
-		// 存储以第一个文件的存储为准
+		// The new directory is named after the first file of the bucket and
+		// is created on every storage that bucket files resolve to. Rules are
+		// per file, so a merge-forward window can legitimately span storages;
+		// the old code collapsed every element onto the first file's storage.
 		albumDir := strings.TrimSuffix(path.Base(afiles[0].file.Name()), path.Ext(afiles[0].file.Name()))
 		if albumDir == "" {
 			albumDir = "album"
 		}
-		albumStor := afiles[0].storage
+		type storageGroup struct {
+			stor  storage.Storage
+			files []albumFile
+		}
+		groupOrder := make([]string, 0, len(afiles))
+		groups := make(map[string]*storageGroup, len(afiles))
 		for _, af := range afiles {
-			afstorPath := path.Join(af.dirPath, albumDir, af.file.Name())
-			if strategy == tcbdata.ConflictStrategyAsk || strategy == tcbdata.ConflictStrategySkip {
-				exists, err := albumStor.Exists(ctx, afstorPath)
+			key := af.storage.Name()
+			group, ok := groups[key]
+			if !ok {
+				group = &storageGroup{stor: af.storage}
+				groups[key] = group
+				groupOrder = append(groupOrder, key)
+			}
+			group.files = append(group.files, af)
+		}
+		for _, key := range groupOrder {
+			group := groups[key]
+			for _, af := range group.files {
+				afstorPath := path.Join(af.dirPath, albumDir, af.file.Name())
+				if strategy == tcbdata.ConflictStrategyAsk || strategy == tcbdata.ConflictStrategySkip {
+					exists, err := group.stor.Exists(ctx, afstorPath)
+					if err != nil {
+						return fmt.Errorf("failed to check storage path %s: %w", afstorPath, err)
+					}
+					if exists && strategy == tcbdata.ConflictStrategyAsk {
+						conflicts = append(conflicts, conflictutil.FormatPath(group.stor.Name(), afstorPath))
+						continue
+					}
+					if exists {
+						skipped = append(skipped, af.file.Name())
+						continue
+					}
+				}
+				elem, err := batchtfile.NewTaskElement(group.stor, afstorPath, af.file)
 				if err != nil {
-					return fmt.Errorf("failed to check storage path %s: %w", afstorPath, err)
+					logger.Errorf("Failed to create task element for album file: %s", err)
+					ctx.EditMessage(chatID, &tg.MessagesEditMessageRequest{
+						ID: trackMsgID,
+						Message: i18n.T(i18nk.BotMsgCommonErrorTaskCreateFailed, map[string]any{
+							"Error": err.Error(),
+						}),
+					})
+					return dispatcher.EndGroups
 				}
-				if exists && strategy == tcbdata.ConflictStrategyAsk {
-					conflicts = append(conflicts, conflictutil.FormatPath(albumStor.Name(), afstorPath))
-					continue
-				}
-				if exists {
-					skipped = append(skipped, af.file.Name())
-					continue
-				}
+				elems = append(elems, *elem)
 			}
-			elem, err := batchtfile.NewTaskElement(albumStor, afstorPath, af.file)
-			if err != nil {
-				logger.Errorf("Failed to create task element for album file: %s", err)
-				ctx.EditMessage(chatID, &tg.MessagesEditMessageRequest{
-					ID: trackMsgID,
-					Message: i18n.T(i18nk.BotMsgCommonErrorTaskCreateFailed, map[string]any{
-						"Error": err.Error(),
-					}),
-				})
-				return dispatcher.EndGroups
-			}
-			elems = append(elems, *elem)
 		}
 	}
 

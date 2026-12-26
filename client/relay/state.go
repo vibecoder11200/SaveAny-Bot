@@ -94,28 +94,36 @@ func CleanupResumeStateAny(ctx context.Context, clients []*ext.Context, statePat
 	if err != nil || state == nil {
 		return
 	}
-	if err := removeResumeState(statePath); err != nil {
-		log.FromContext(ctx).Warnf("Failed to remove relay resume state: %v", err)
-	}
+	// Keep the sidecar until the message is gone: it is the only pointer to
+	// the forwarded copy, and deleting it first would orphan that copy when
+	// the delete fails (no client during boot, flood wait, timeout).
 	if config.C().Telegram.RelayKeepMessages {
+		if err := removeResumeState(statePath); err != nil {
+			log.FromContext(ctx).Warnf("Failed to remove relay resume state: %v", err)
+		}
 		log.FromContext(ctx).Debugf("Relay message %d kept by configuration", state.RelayMessageID)
 		return
 	}
 	ordered := collectRelayClients(ctx, clients)
 	if len(ordered) == 0 {
-		log.FromContext(ctx).Warnf("Relay message %d cleanup skipped: no telegram client available", state.RelayMessageID)
+		log.FromContext(ctx).Warnf("Relay message %d cleanup skipped: no telegram client available; state kept for a later attempt", state.RelayMessageID)
 		return
 	}
 	var lastErr error
 	for _, client := range ordered {
 		if err := deleteRelayMessage(ctx, client, state.RelayChatID, state.RelayMessageID); err == nil {
-			return
+			lastErr = nil
+			break
 		} else {
 			lastErr = err
 		}
 	}
 	if lastErr != nil {
-		log.FromContext(ctx).Warnf("Relay message %d cleanup failed: %v", state.RelayMessageID, lastErr)
+		log.FromContext(ctx).Warnf("Relay message %d cleanup failed: %v; state kept for a later attempt", state.RelayMessageID, lastErr)
+		return
+	}
+	if err := removeResumeState(statePath); err != nil {
+		log.FromContext(ctx).Warnf("Failed to remove relay resume state: %v", err)
 	}
 }
 

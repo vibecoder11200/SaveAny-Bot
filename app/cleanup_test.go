@@ -15,6 +15,7 @@ import (
 	"github.com/gotd/td/tg"
 	"github.com/krau/SaveAny-Bot/client/relay"
 	"github.com/krau/SaveAny-Bot/common/tdler"
+	"github.com/krau/SaveAny-Bot/common/upload"
 	"github.com/krau/SaveAny-Bot/common/utils/tgutil"
 	"github.com/krau/SaveAny-Bot/config"
 	storcfg "github.com/krau/SaveAny-Bot/config/storage"
@@ -381,4 +382,78 @@ func TestTGFilesArtifactCleanupOnCancel(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestCleanupStagingSweepsOrphans proves the staging reclaimer: a crash
+// between receive and record creation (or before the task-owned cleanup) must
+// not keep the payload forever, while live uploads keep theirs for resume.
+func TestCleanupStagingSweepsOrphans(t *testing.T) {
+	ctx := t.Context()
+	database.Init(ctx, filepath.Join(t.TempDir(), "staging-sweep.db"))
+	t.Cleanup(func() { _ = database.Close() })
+
+	oldCfg := config.C()
+	cfg := oldCfg
+	cfg.Temp.BasePath = t.TempDir()
+	config.Set(cfg)
+	t.Cleanup(func() { config.Set(oldCfg) })
+
+	root, err := upload.StagingRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	makeStaging := func(id string, age time.Duration) string {
+		t.Helper()
+		payload, err := upload.StagingPayloadPath(root, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(payload), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(payload, []byte("payload"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		stamp := time.Now().Add(-age)
+		if err := os.Chtimes(filepath.Dir(payload), stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Dir(payload)
+	}
+
+	orphan := makeStaging(xid.New().String(), 2*time.Hour)
+	fresh := makeStaging(xid.New().String(), time.Minute)
+	queuedID := xid.New().String()
+	queued := makeStaging(queuedID, 2*time.Hour)
+	if err := database.CreateTaskRecord(ctx, &database.TaskRecord{
+		TaskID: queuedID, Type: tasktype.TaskTypeUpload.String(), Status: taskstatus.Queued.String(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.DeleteTaskRecord(ctx, queuedID) })
+	terminalID := xid.New().String()
+	terminalDir := makeStaging(terminalID, 2*time.Hour)
+	if err := database.CreateTaskRecord(ctx, &database.TaskRecord{
+		TaskID: terminalID, Type: tasktype.TaskTypeUpload.String(), Status: taskstatus.Completed.String(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.DeleteTaskRecord(ctx, terminalID) })
+
+	cleanupStaging(ctx)
+
+	for _, tc := range []struct {
+		name   string
+		path   string
+		exists bool
+	}{
+		{"orphan", orphan, false},
+		{"fresh", fresh, true},
+		{"queued", queued, true},
+		{"terminal", terminalDir, false},
+	} {
+		if _, err := os.Stat(tc.path); (err == nil) != tc.exists {
+			t.Errorf("%s staging exists = %v, want %v (err=%v)", tc.name, err == nil, tc.exists, err)
+		}
+	}
 }

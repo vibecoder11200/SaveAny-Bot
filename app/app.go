@@ -67,6 +67,7 @@ func (a *App) Start() error {
 	worker.Init(a.ctx, a.opts.DataDir)
 	core.RegisterArtifactCleaner(tasktype.TaskTypeTgfiles, cleanupTGFilesArtifacts)
 	core.Run(a.ctx)
+	go a.stagingCleanupLoop(a.ctx)
 
 	cfg := a.svc.Config()
 	if cfg.Parser.PluginEnable {
@@ -89,7 +90,8 @@ func (a *App) Start() error {
 
 	if !a.opts.NoWeb && cfg.Web.Enable {
 		webToken := strings.TrimSpace(cfg.Web.APIToken)
-		if webToken == "" {
+		generatedToken := webToken == ""
+		if generatedToken {
 			webToken = config.GenerateToken()
 		}
 		a.web = web.New(a.opts.Listen, webToken, api.NewHandler(api.Deps{
@@ -99,7 +101,7 @@ func (a *App) Start() error {
 			DataDir:  a.opts.DataDir,
 			DBPath:   a.opts.DBPath,
 			WebToken: webToken,
-		}))
+		})).LogToken(generatedToken)
 		if err := a.web.Start(a.ctx); err != nil {
 			return err
 		}

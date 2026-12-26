@@ -126,7 +126,7 @@ docker run -d --name saveany-bot \
     -v ./data:/app/data \
     -v ./downloads:/app/downloads \
     -v ./cache:/app/cache \
-    ghcr.io/krau/saveany-bot:latest
+    ghcr.io/vibecoder11200/saveany-bot:latest
 ```
 
 Read the tokenized URL from the logs and open it. With Docker, `127.0.0.1` means the Docker host; replace it with the host IP when opening the URL from another machine. For local storage in Docker, use `/app/downloads` as the base path.
@@ -146,7 +146,7 @@ Then restart `saveany-bot` to run the new binary. You can also send `/update` in
 ### Docker
 
 ```bash
-docker pull ghcr.io/krau/saveany-bot:latest
+docker pull ghcr.io/vibecoder11200/saveany-bot:latest
 docker stop saveany-bot && docker rm saveany-bot
 # Re-run the docker run command above with the same volume mounts
 ```

@@ -263,7 +263,7 @@ func (s *server) deleteTask(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
-	core.CleanupTaskArtifacts(r.Context(), record)
+	core.CleanupTaskArtifacts(context.WithoutCancel(r.Context()), record)
 	DeleteTask(taskID)
 	w.WriteHeader(http.StatusNoContent)
 }

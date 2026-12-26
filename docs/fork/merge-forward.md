@@ -7,7 +7,7 @@ into one new subdirectory. Added by upstream v1.1.0 and kept by the fork.
 
 - Bot: `/config` → **Merge forwards** (toggles `users.merge_forward`).
 - Web console: **Users** page → edit user → **Merge forwards** checkbox
-  (`PATCH`/`PUT /api/v1/users/{id}` with `"merge_forward": true`).
+  (`PUT /api/v1/users/{id}` with `"merge_forward": true`).
 - API: `merge_forward` is returned by `GET /api/v1/users` and accepted by
   `PUT /api/v1/users/{id}` alongside `media_filter`.
 

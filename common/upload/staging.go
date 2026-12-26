@@ -14,7 +14,11 @@ const webUploadDir = "web-upload"
 func StagingRoot() (string, error) {
 	base := strings.TrimSpace(config.C().Temp.BasePath)
 	if base == "" {
-		base = filepath.Join(os.TempDir(), "saveany-bot")
+		// A shared system temp dir can be pre-created (or symlinked) by
+		// another local user; web upload staging must live in a directory the
+		// process owns. The config default is "cache/", so this only fires
+		// when an operator explicitly clears it.
+		return "", fmt.Errorf("temp.base_path is not configured; web upload needs a private staging directory")
 	}
 	absolute, err := filepath.Abs(base)
 	if err != nil {

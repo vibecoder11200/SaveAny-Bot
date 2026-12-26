@@ -35,6 +35,9 @@ func runTask(ctx context.Context, qtask *queue.Task[Executable]) {
 	})
 	if err != nil {
 		logger.Errorf("Failed to start task %s: %v", qtask.ID, err)
+		// A cancellation may have landed while the transition failed; clean
+		// terminal artifacts rather than leaving upload staging behind.
+		cleanupTerminalTask(recordCtx, qtask.ID, qtask.Data)
 		return
 	}
 	if !started {
@@ -109,9 +112,10 @@ func runTask(ctx context.Context, qtask *queue.Task[Executable]) {
 		logger.Infof("Task %s interrupted; it will resume after restart", qtask.ID)
 		return
 	}
-	if isUpload || status == taskstatus.Cancelled {
-		cleanupTerminalTask(recordCtx, qtask.ID, qtask.Data)
-	}
+	// Terminal success, failure, partial and cancellation all release their
+	// artifacts; cleanupTerminalTask is idempotent and only acts on types
+	// that own artifacts.
+	cleanupTerminalTask(recordCtx, qtask.ID, qtask.Data)
 
 	event := taskevent.Event{TaskID: qtask.ID, Phase: taskevent.PhaseDone}
 	var hook string
@@ -233,7 +237,12 @@ func cleanupTerminalTask(ctx context.Context, taskID string, task Executable) {
 	if !status.IsTerminal() {
 		return
 	}
-	if record.Type == tasktype.TaskTypeUpload.String() || status == taskstatus.Cancelled {
+	// Every terminal task type that registers a cleaner (tgfiles) or owns
+	// staging (upload) must release its artifacts, including failed and
+	// partial results: resume only replays Queued records, and retry rebuilds
+	// elements under fresh IDs, so nothing can ever reuse them.
+	taskType := tasktype.TaskType(record.Type)
+	if taskType == tasktype.TaskTypeUpload || artifactCleanerFor(taskType) != nil {
 		cleanupTaskArtifacts(ctx, record, task)
 	}
 }

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"context"
 	"path/filepath"
 	"sync/atomic"
@@ -170,4 +171,47 @@ func TestArtifactCleanerLifecycle(t *testing.T) {
 			t.Fatal("cleaner unexpectedly received non-nil task")
 		}
 	})
+}
+
+// TestFailedTaskInvokesArtifactCleaner proves a terminal failure releases its
+// tgfile artifacts: resume only replays Queued records and retry rebuilds
+// elements under fresh IDs, so a failure could otherwise never be reclaimed.
+func TestFailedTaskInvokesArtifactCleaner(t *testing.T) {
+	ctx := t.Context()
+	database.Init(ctx, filepath.Join(t.TempDir(), "failed-cleaner.db"))
+	t.Cleanup(func() { _ = database.Close() })
+	q := initQueue()
+
+	var cleanCalls atomic.Int32
+	RegisterArtifactCleaner(tasktype.TaskTypeTgfiles, func(context.Context, *database.TaskRecord, Executable) {
+		cleanCalls.Add(1)
+	})
+	t.Cleanup(func() { RegisterArtifactCleaner(tasktype.TaskTypeTgfiles, nil) })
+
+	id := xid.New().String()
+	if err := database.CreateTaskRecord(ctx, &database.TaskRecord{
+		TaskID: id, Type: tasktype.TaskTypeTgfiles.String(), Status: taskstatus.Queued.String(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		q.Done(id)
+		_ = database.DeleteTaskRecord(ctx, id)
+	})
+	task := &cleanerTestTask{id: id, typ: tasktype.TaskTypeTgfiles, run: func(context.Context) error {
+		return errors.New("boom")
+	}}
+	if err := q.Add(queue.NewTask[Executable](ctx, id, id, task)); err != nil {
+		t.Fatal(err)
+	}
+	qtask, err := q.Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	runTask(ctx, qtask)
+	q.Done(id)
+
+	if cleanCalls.Load() != 1 {
+		t.Fatalf("cleaner calls for a failed tgfile task = %d, want 1", cleanCalls.Load())
+	}
 }

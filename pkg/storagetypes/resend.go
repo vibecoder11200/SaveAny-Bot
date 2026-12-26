@@ -8,11 +8,6 @@ import (
 	"github.com/krau/mygotg/ext"
 )
 
-// ErrSkippedLarge reports that a storage intentionally dropped a file for
-// exceeding its size limit. Callers must treat it as "not saved": no failure,
-// no retry, and no dedup/ledger record — the content never arrived.
-var ErrSkippedLarge = errors.New("file skipped: larger than storage limit")
-
 // ErrResendPreflight wraps failures detected before the send RPC was issued
 // (unresolvable destination peer, …). These are known to have delivered
 // nothing, so falling back to the normal download+upload path is safe.
