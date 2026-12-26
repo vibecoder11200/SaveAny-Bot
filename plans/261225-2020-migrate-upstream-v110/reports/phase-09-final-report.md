@@ -50,7 +50,20 @@ the resolved files. Findings, dispositions and evidence live in
   - main: UI + ffmpeg 9.1 + yt-dlp 2026.12.12; web upload to local storage completes.
   - micro/pico: API on a fresh named volume; web upload completes; pico seeds `/data`
     for uid 65534 and both work from `/data`.
-- No tag or push was created: Phase 8's push/tag step is user-gated and still open.
+### Published release (user-approved full release)
+
+- `main` merged (`961f16d`) and pushed; tag `v1.1.0-fork.1` pushed.
+- GitHub Actions `Build Release` and `Build and Publish Docker Image` both green
+  for the tag (binaries on all 5 targets + multi-arch main image).
+- Release: https://github.com/vibecoder11200/SaveAny-Bot/releases/tag/v1.1.0-fork.1
+  — 10 assets, `prerelease=false`, `latest=true`.
+- ghcr.io/vibecoder11200/saveany-bot tags: `1.1.0-fork.1`, `1.1`, `latest`, `sha-961f16d`.
+- `GET /api/v1/system/update` on the release binary fetched the release and a
+  suitable asset (`No suitable asset` only for the older non-fork releases).
+- Incident: `changelogithub` ran after the release action and re-flagged the
+  release prerelease. Corrected with `gh release edit --prerelease=false --latest`;
+  the workflow now runs the same edit for `-fork` tags after changelogithub.
+  micro/pico images remain local (manual push not authorized).
 
 ## Residual risks / open items
 

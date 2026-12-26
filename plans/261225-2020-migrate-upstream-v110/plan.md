@@ -1,7 +1,7 @@
 ---
 title: "migrate-upstream-v1.1.0"
 description: "Merge upstream SaveAny-Bot v1.1.0 into the fork: adopt the lifecycle rewrite, renumber the schema to v3, integrate merge-forward and web upload, and release v1.1.0-fork.1."
-status: in_progress
+status: completed
 priority: P1
 effort: "56h (~7d)"
 branch: "migrate/upstream-v1.1.0 (created from main in Phase 1)"
@@ -43,8 +43,8 @@ Research report: [reports/researcher-261226-upstream-drift-beta9-to-v1.1.0.md](.
 | 5 | [Upstream Fix Verification](./phase-05-upstream-fix-verification.md) | 5h | 1 | Done |
 | 6 | [Test Matrix & Windows](./phase-06-test-matrix-and-windows.md) | 4h | 2, 3, 4, 5 | Done |
 | 7 | [Production DB Rehearsal](./phase-07-production-db-rehearsal.md) | 5h | 6 | Done (synthetic; production copy is a cutover precondition) |
-| 8 | [Docs & Release](./phase-08-docs-and-release.md) | 7h | 6, 7 | Done except tag/push (user-gated) |
-| 9 | [Post-Cook Review](./phase-09-post-cook-review.md) | 8h | 8 | In progress (fixes committed; final matrix pending) |
+| 8 | [Docs & Release](./phase-08-docs-and-release.md) | 7h | 6, 7 | Done (released `v1.1.0-fork.1`; micro/pico pushes remain manual) |
+| 9 | [Post-Cook Review](./phase-09-post-cook-review.md) | 8h | 8 | Done (no open Critical/High; final matrix green) |
 
 ## Dependencies
 
