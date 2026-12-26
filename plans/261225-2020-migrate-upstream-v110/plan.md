@@ -205,3 +205,16 @@ After Phases 1–8, Phase 9 runs before reporting done: (a) four parallel code-r
 - `go generate` output was not produced; enum headers untouched (policy: not part of the gate).
 - Upload e2e (`TestUploadTask`) plus `TestDirectLinksTask` pass with the failure-safe cleanup.
 - Web UI: `vite build` (output `web/dist`) and `vue-tsc --noEmit` pass.
+
+### Session 3 — 2026-12-26 (production cutover)
+
+The production DB turned out to be a **v0-era fork** (`saveany-bot:0.68.3-fork`,
+no `schema_migrations`), not the v1 schema-2 install assumed in decision #1. The
+v0 importer path was used (`--fork-db`), rehearsed on a copy, then switched live.
+
+- Import: users 5, watches 3 (cursors intact), dedup 2314, telegram_saved 2735,
+  storages 6, `storage_name_skips=0`, schema 3.
+- Live: `1.1.0-fork.2`, `/api/v1/meta` schema 3, integrity ok, bot initialized.
+- Old container stopped and kept; backup `/opt/saveany-bot.v0-backup-20261226-093852`.
+- Manual follow-up: userbot re-login in the web console, then one restart for the
+  watch catch-up. Transcript: `reports/phase-07-production-cutover.md`.

@@ -67,11 +67,13 @@ the resolved files. Findings, dispositions and evidence live in
 
 ## Residual risks / open items
 
-1. **Production DB rehearsal** — the production data dir was not on this machine.
-   The 2→3 upgrade, switch, rollback, stock-upstream adoption and handoff were
-   rehearsed on a production-shaped DB created by the pre-merge binary
-   ([phase-07-db-rehearsal.md](./phase-07-db-rehearsal.md)). Repeating it on a copy of
-   the real DB is a hard cutover precondition.
+1. **Production cutover — done 2026-12-26.** The live DB was the v0-era fork
+   (no `schema_migrations`), so the `--fork-db` importer path was used; it was
+   rehearsed on a copy and switched live to `1.1.0-fork.2` (users 5, watches 3,
+   dedup 2314, tg_saved 2735, storages 6, schema 3, integrity ok). Old container
+   and `/opt/saveany-bot.v0-backup-20261226-093852` kept for rollback. Remaining
+   manual step: userbot re-login in the web console, then one restart for watch
+   catch-up. Transcript: [phase-07-production-cutover.md](./phase-07-production-cutover.md).
 2. **gotd 0.180 real-client behavior** — unit/e2e fakes cannot cover every Telegram
    RPC shape; smoke the release image with a test bot before announcing.
 3. **micro/pico images** — built and smoke-tested locally; not pushed (manual step).

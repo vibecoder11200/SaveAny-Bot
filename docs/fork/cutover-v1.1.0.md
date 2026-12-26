@@ -1,6 +1,12 @@
-# Production cutover: v1.1.0-fork.1 (schema 3)
+# Production cutover: v1.1.0-fork.1+ (schema 3)
 
-Copy → switch runbook. The old data dir is never mutated, so rollback is a
+Copy → switch runbook.
+
+> **v0 source?** If the live database has no `schema_migrations` table (the
+> pre-v1 fork schema), do **not** follow this 2→3 runbook: use the v0 importer
+> (`--fork-db`) in [migration-v0-to-v1.md](./migration-v0-to-v1.md). That path
+> was used for the 2026-12-26 production cutover; it also requires a fresh data
+> dir, a copy of the v0 DB, and a userbot re-login afterwards. The old data dir is never mutated, so rollback is a
 service restart pointing back at it. Rehearse this on a copy first
 (`docs/fork/migration-v0-to-v1.md`).
 
