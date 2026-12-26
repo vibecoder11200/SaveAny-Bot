@@ -49,9 +49,19 @@ jobs:
       contents: read
       packages: write
     strategy:
+      fail-fast: false
       matrix:
         arch: [amd64, arm64]
-      fail-fast: false
+        variant:
+          - name: main
+            dockerfile: Dockerfile
+            suffix: ""
+          - name: micro
+            dockerfile: Dockerfile.micro
+            suffix: "-micro"
+          - name: pico
+            dockerfile: Dockerfile.pico
+            suffix: "-pico"
     runs-on: ${{ matrix.arch == 'amd64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
 
     steps:
@@ -73,36 +83,43 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
-          file: ./Dockerfile
+          file: ./${{ matrix.variant.dockerfile }}
           platforms: ${{ matrix.arch == 'amd64' && 'linux/amd64' || 'linux/arm64' }}
           outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
           build-args: |
             VERSION=${{ needs.prepare.outputs.version }}
             GitCommit=${{ needs.prepare.outputs.short_sha }}
             BuildTime=${{ needs.prepare.outputs.build_time }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ matrix.variant.name }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.variant.name }}-${{ matrix.arch }}
 
-      - name:
-          Export digest
-          # 将 digest 写入文件，供后续步骤读取
+      - name: Export digest
         run: |
           mkdir -p /tmp/digests
           digest="${{ steps.build.outputs.digest }}"
           touch "/tmp/digests/${digest#sha256:}"
-
           echo "$digest" > /tmp/digests/digest
 
       - name: Upload digest
         uses: actions/upload-artifact@v7
         with:
-          name: digest-${{ matrix.arch }}
+          name: digest-${{ matrix.arch }}-${{ matrix.variant.name }}
           path: /tmp/digests/digest
           if-no-files-found: error
           retention-days: 1
 
   create-manifest:
     needs: [prepare, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        variant:
+          - name: main
+            suffix: ""
+          - name: micro
+            suffix: "-micro"
+          - name: pico
+            suffix: "-pico"
     runs-on: ubuntu-24.04
     permissions:
       packages: write
@@ -118,7 +135,7 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           path: /tmp/digests
-          pattern: digest-*
+          pattern: digest-*-${{ matrix.variant.name }}
           merge-multiple: false
 
       - name: Create and push manifest list
@@ -127,12 +144,14 @@ jobs:
           VERSION="${{ needs.prepare.outputs.version }}"
           MAJOR_MINOR="${{ needs.prepare.outputs.major_minor }}"
           SHA="${{ needs.prepare.outputs.short_sha }}"
+          SUFFIX="${{ matrix.variant.suffix }}"
+          NAME="${{ matrix.variant.name }}"
 
-          DIGEST_AMD64=$(cat /tmp/digests/digest-amd64/digest)
-          DIGEST_ARM64=$(cat /tmp/digests/digest-arm64/digest)
+          DIGEST_AMD64=$(cat /tmp/digests/digest-amd64-${NAME}/digest)
+          DIGEST_ARM64=$(cat /tmp/digests/digest-arm64-${NAME}/digest)
 
-          echo "AMD64: $DIGEST_AMD64"
-          echo "ARM64: $DIGEST_ARM64"
+          echo "$NAME AMD64: $DIGEST_AMD64"
+          echo "$NAME ARM64: $DIGEST_ARM64"
 
           SRC_AMD64="${REPO}@${DIGEST_AMD64}"
           SRC_ARM64="${REPO}@${DIGEST_ARM64}"
@@ -141,18 +160,18 @@ jobs:
             # Prereleases must not move stable channels such as latest or 1.0.
             # Fork releases (v1.1.0-fork.N) are the fork's stable line and do.
             BETA_TAG="v${VERSION%%.*}-beta"
-            echo "Prerelease $VERSION: publishing exact, commit, and channel tags"
+            echo "Prerelease $VERSION: publishing exact, commit, and channel tags for $NAME"
             TAGS=(
-              "$REPO:$VERSION"
-              "$REPO:sha-$SHA"
-              "$REPO:$BETA_TAG"
+              "$REPO:$VERSION$SUFFIX"
+              "$REPO:sha-$SHA$SUFFIX"
+              "$REPO:$BETA_TAG$SUFFIX"
             )
           else
             TAGS=(
-              "$REPO:latest"
-              "$REPO:$VERSION"
-              "$REPO:$MAJOR_MINOR"
-              "$REPO:sha-$SHA"
+              "$REPO:latest$SUFFIX"
+              "$REPO:$VERSION$SUFFIX"
+              "$REPO:$MAJOR_MINOR$SUFFIX"
+              "$REPO:sha-$SHA$SUFFIX"
             )
           fi
 
