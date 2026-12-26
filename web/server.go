@@ -16,8 +16,18 @@ import (
 type Server struct {
 	listen     string
 	authToken  string
+	logToken   bool
 	apiHandler http.Handler
 	httpServer *http.Server
+}
+
+// LogToken controls whether the startup URL carries the access token. A token
+// generated for this process is safe to print once; a configured
+// web.api_token is a long-lived secret and must not reach journald or a log
+// shipper.
+func (s *Server) LogToken(logToken bool) *Server {
+	s.logToken = logToken
+	return s
 }
 
 func New(listen, authToken string, apiHandler http.Handler) *Server {
@@ -51,7 +61,11 @@ func (s *Server) Start(ctx context.Context) error {
 		return fmt.Errorf("failed to listen on %s: %w", s.listen, err)
 	}
 	log.FromContext(ctx).Infof("Starting web server on %s", ln.Addr())
-	if uiURL := webURL(ln.Addr(), s.listen, s.authToken); uiURL != "" {
+	loggedToken := ""
+	if s.logToken {
+		loggedToken = s.authToken
+	}
+	if uiURL := webURL(ln.Addr(), s.listen, loggedToken); uiURL != "" {
 		log.FromContext(ctx).Infof("Web UI available at %s", uiURL)
 	}
 	go func() {

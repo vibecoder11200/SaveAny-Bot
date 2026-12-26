@@ -116,6 +116,9 @@ func (t *Task) Execute(ctx context.Context) (err error) {
 		dedupSkip, hash := database.DedupSkipByHash(ctx, logger, t.UserID, storageID, t.localPath, t.Path)
 		if dedupSkip {
 			t.skippedDedup = true
+			// The upload is dropped, so the full downloaded payload and its
+			// resume sidecars are dead weight; no later run can reuse them.
+			tdler.CleanupDedupedCache(ctx, t.localPath)
 			return nil // the deferred OnDone reports success
 		}
 		t.uploadHash = hash

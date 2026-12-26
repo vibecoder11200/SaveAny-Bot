@@ -5,6 +5,24 @@ noted; the owner is the FIRST whitelisted user, captured once at first boot
 and persisted (`meta.owner_chat_id`) — it never silently reassigns when the
 whitelist changes.
 
+## Database schema
+
+The fork's schema ladder is:
+
+| Version | Contents |
+|---------|----------|
+| 1 | upstream v1 baseline |
+| 2 | fork tables (`saved_file_dedups`, `telegram_saved_files`), fork columns on `users`/`watch_chats`, partial dedup indexes |
+| 3 | upstream v1.1.0's `users.merge_forward` (upstream ships it as version 2) |
+
+`CurrentSchemaVersion` is 3. On boot after migration the server repairs a
+database stamped by stock upstream v1.1.0 (`EnsureForkSchema`): missing fork
+tables/columns/indexes are created idempotently before use. `GET /api/v1/meta`
+reports `schema_version: 3`.
+
+Web uploads create a visible `upload` task (`/tasks`, web task view) that
+stages the body under the temp directory and saves it to the target storage.
+
 ## /status (owner only)
 
 Instance health readout, every field degrades to `unknown` on error:

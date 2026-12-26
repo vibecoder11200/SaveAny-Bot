@@ -4,6 +4,11 @@ The fork extends upstream's `/watch` with per-watch destination overrides,
 message filters, media-type filters, catch-up after restart, and true album
 saves. This page describes the implemented behavior on the v1 branch.
 
+Merge-forward (`/config` → **Merge forwards**) is deliberately **not** wired
+into this path: watched chats still save each Telegram album per its own
+`GroupedID`. Interactive merge-forward batching is documented in
+[merge-forward.md](./merge-forward.md); extending it to watch is deferred.
+
 ## Syntax
 
 ```

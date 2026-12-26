@@ -401,3 +401,57 @@ func TestWatchIntakeLiveCursorAdvancesOnResolvedSkip(t *testing.T) {
 		t.Fatalf("cursor = %d err=%v, want 777 (backfill advances only on durable enqueue)", cur, err)
 	}
 }
+
+func TestWatchLiveSeenClaimsAreExact(t *testing.T) {
+	const watchID = 99
+	watchLiveSeenSet.reset(watchID)
+	t.Cleanup(func() { watchLiveSeenSet.reset(watchID) })
+
+	if !watchLiveSeenSet.claim(watchID, 800) {
+		t.Fatal("first claim rejected")
+	}
+	if watchLiveSeenSet.claim(watchID, 800) {
+		t.Fatal("duplicate claim accepted")
+	}
+	if watchLiveSeenSet.claim(watchID, 700) != true {
+		t.Fatal("unrelated older message must be claimable")
+	}
+	watchLiveSeenSet.reset(watchID)
+	if !watchLiveSeenSet.claim(watchID, 800) {
+		t.Fatal("claim after reset rejected")
+	}
+}
+
+// TestBackfillBelowLiveCursorIsNotSkipped is the regression for the catch-up
+// data loss: when a live post has advanced the cursor past an older backlog
+// message, backfill must still process that message (exact claim), not compare
+// it against the live high-water mark.
+func TestBackfillBelowLiveCursorIsNotSkipped(t *testing.T) {
+	setupWatchDB(t)
+	ctx := context.Background()
+	user := database.User{ChatID: 1}
+	if err := database.DB().Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	watch := database.WatchChat{UserID: user.ID, ChatID: 100}
+	if err := database.DB().Create(&watch).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Simulate one live message in a busy chat advancing the cursor to 900.
+	if err := database.TouchWatchCursor(ctx, watch.ID, 900); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { watchLiveSeenSet.reset(watch.ID) })
+
+	botCtx := ext.NewContext(ctx, nil, nil, nil, nil, nil, false)
+	event := userclient.MediaMessageEvent{
+		Ctx:       botCtx,
+		ChatID:    100,
+		MessageID: 800,
+		File:      groupFileWithID(t, "", "backlog.jpg", 0, 800),
+	}
+	processMediaEventForWatch(botCtx, event, &watch, watchIntakeOpts{live: false})
+	if !watchLiveSeenSet.held(watch.ID, 800) {
+		t.Fatal("backfill message below the live cursor was skipped; the offline backlog would be lost")
+	}
+}

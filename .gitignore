@@ -18,3 +18,6 @@ saveany-bot
 web/ui/node_modules/
 web/dist/*
 !web/dist/.gitkeep
+
+# local agent workspace (release artifacts, research notes)
+.ak/

@@ -349,6 +349,7 @@ func (t *Task) processBatch(ctx context.Context, group executionGroup) error {
 			for _, elem := range successElems {
 				elem.uploadHash = t.dedupSkipByHash(ctx, logger, elem)
 				if t.itemIsSkipped(elem.ID) {
+					tdler.CleanupDedupedCache(ctx, elem.localPath)
 					continue
 				}
 				filtered = append(filtered, elem)
@@ -676,8 +677,8 @@ func (t *Task) processElement(ctx context.Context, elem *TaskElement) error {
 	if overwrite, _ := ctx.Value(ctxkey.OverwriteExisting).(bool); !overwrite {
 		hash := t.dedupSkipByHash(ctx, logger, elem)
 		if t.itemIsSkipped(elem.ID) {
-			// Hash hit: the upload is dropped; the caller cleans the cache
-			// file up.
+			// Hash hit: the upload is dropped with its downloaded payload.
+			tdler.CleanupDedupedCache(ctx, elem.localPath)
 			return nil
 		}
 		elem.uploadHash = hash

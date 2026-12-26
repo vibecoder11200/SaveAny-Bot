@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"path"
 	"path/filepath"
 	"strings"
@@ -27,12 +28,29 @@ func extractMediaMetadata(ctx context.Context, url string) (*MediaMetadataRespon
 	if isValidMessageLink(url) {
 		return extractTelegramMediaMetadata(ctx, url)
 	}
+	if err := validateProbeURL(url); err != nil {
+		return nil, err
+	}
 
 	if resp, err := directMediaMetadataExtractor(ctx, url); err == nil {
 		return resp, nil
 	}
 
 	return ytdlpMediaMetadataExtractor(ctx, url)
+}
+
+// validateProbeURL confines ffprobe/yt-dlp to network media. Without it,
+// file://, a plain path, or a value starting with '-' reaches ffprobe's file
+// demuxers or option parser.
+func validateProbeURL(raw string) error {
+	if strings.HasPrefix(raw, "-") {
+		return fmt.Errorf("invalid media url")
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return fmt.Errorf("media url must be http or https")
+	}
+	return nil
 }
 
 func extractTelegramMediaMetadata(ctx context.Context, link string) (*MediaMetadataResponse, error) {
@@ -187,7 +205,7 @@ func extractDirectMediaMetadata(ctx context.Context, url string) (*MediaMetadata
 }
 
 func extractYTDLPMediaMetadata(ctx context.Context, url string) (*MediaMetadataResponse, error) {
-	cmd := ytdlp.New().DumpSingleJSON()
+	cmd := ytdlptask.NewCommand(config.C().Ytdlp).DumpSingleJSON()
 	// Use the same proxies as downloads, so a lookup cannot report a URL
 	// unreachable that a download would fetch.
 	result, err := ytdlptask.RunWithProxyFailover(ctx, cmd, config.C().Ytdlp, url)

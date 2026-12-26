@@ -182,6 +182,9 @@ func RunWatchCatchUp(botCtx *ext.Context, fetchResolve func() *ext.Context) {
 func runWatchCatchUpOne(botCtx *ext.Context, uctx *ext.Context, watch *database.WatchChat) (enqueued int) {
 	counters := &watchCatchUpCounters{}
 	defer func() { enqueued = counters.enqueueCount() }()
+	// Claims deduplicate live vs backfill intake; clear this watch's claims
+	// when the run ends so memory stays bounded (catch-up runs once per boot).
+	defer watchLiveSeenSet.reset(watch.ID)
 	logger := log.FromContext(uctx)
 	peer := telegram.ResolveInputPeer(uctx, watch.ChatID)
 	if peer == nil {
@@ -256,22 +259,26 @@ func runWatchCatchUpOne(botCtx *ext.Context, uctx *ext.Context, watch *database.
 		default:
 			continue
 		}
-		// Live × catch-up overlap guard: the live listener advances the
-		// cursor on EVERY observed event before any filter, so anything at
-		// or below the current cursor has already been (or is being)
-		// handled live — feeding it again would duplicate the save.
-		if cur, curOk, err := database.CurrentWatchCursor(uctx, watch.ID); err == nil && curOk && int64(msg.ID) <= cur {
-			continue
-		}
+		// The shared intake below claims this message ID, so a message the
+		// live path already observed is dropped there; unrelated older
+		// backlog is never dropped, even when a live post has advanced the
+		// cursor far ahead (the cursor is a high-water mark, not a filter).
 		file, err := tfile.FromMediaMessage(media, uctx.Raw, msg, tfile.WithNameIfEmpty(tgutil.GenFileNameFromMessage(*msg)))
 		if err != nil {
 			logger.Warnf("Watch catch-up: failed to build file from message %d in chat %d: %v", msg.ID, watch.ChatID, err)
 			continue
 		}
-		if gid, grouped := msg.GetGroupedID(); grouped && gid != 0 {
+		// A live-claimed message will be dropped by the intake; do not count
+		// it as backfill work (the counter gates the cursor advance and the
+		// summary). The check is advisory: if the live path claims the ID in
+		// the meantime, the intake still deduplicates it.
+		alreadyLive := watchLiveSeenSet.held(watch.ID, int64(msg.ID))
+		if gid, grouped := msg.GetGroupedID(); grouped && gid != 0 && !alreadyLive {
 			groupFilesFed++
 		}
-		fetched++
+		if !alreadyLive {
+			fetched++
+		}
 		processMediaEventForWatch(botCtx, userclient.MediaMessageEvent{
 			Ctx:       uctx,
 			ChatID:    watch.ChatID,

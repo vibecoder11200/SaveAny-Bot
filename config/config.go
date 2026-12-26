@@ -62,16 +62,18 @@ type mediaConfig struct {
 }
 
 type webConfig struct {
-	Enable       bool   `toml:"enable" mapstructure:"enable" json:"enable"`
-	Listen       string `toml:"listen" mapstructure:"listen" json:"listen"`
-	APIToken     string `toml:"api_token" mapstructure:"api_token" json:"api_token"`
-	SecureCookie bool   `toml:"secure_cookie" mapstructure:"secure_cookie" json:"secure_cookie"`
+	Enable          bool   `toml:"enable" mapstructure:"enable" json:"enable"`
+	Listen          string `toml:"listen" mapstructure:"listen" json:"listen"`
+	APIToken        string `toml:"api_token" mapstructure:"api_token" json:"api_token"`
+	SecureCookie    bool   `toml:"secure_cookie" mapstructure:"secure_cookie" json:"secure_cookie"`
+	MaxUploadSizeMB int64  `toml:"max_upload_size_mb" mapstructure:"max_upload_size_mb" json:"max_upload_size_mb"`
 }
 
 const (
 	defaultBotSessionFile     = "bot_session.db"
 	defaultUserbotSessionFile = "userbot_session.db"
 	defaultWebListen          = "127.0.0.1:28080"
+	DefaultMaxUploadSizeMB    = int64(4096)
 )
 
 var current atomic.Pointer[Config]
@@ -124,7 +126,7 @@ func DefaultsMap(dataDir string) map[string]any {
 		"transfer_budget":      0,
 		"relay_min_size_mb":    8,
 		"chunk_retries":        20,
-		"log.level":            "debug",
+		"log.level":            "info",
 
 		"cache.ttl":          86400,
 		"cache.num_counters": 1e5,
@@ -142,16 +144,19 @@ func DefaultsMap(dataDir string) map[string]any {
 
 		"db.session": DefaultBotSessionPath(dataDir),
 
-		"web.enable":        true,
-		"web.listen":        defaultWebListen,
-		"web.api_token":     "",
-		"web.secure_cookie": false,
+		"web.enable":             true,
+		"web.listen":             defaultWebListen,
+		"web.api_token":          "",
+		"web.secure_cookie":      false,
+		"web.max_upload_size_mb": DefaultMaxUploadSizeMB,
 
 		"ytdlp.recode":             "mp4",
+		"ytdlp.path":               "",
 		"ytdlp.filename_template":  DefaultYtdlpFilenameTemplate,
 		"ytdlp.max_height":         0,
 		"ytdlp.format":             "",
 		"ytdlp.restrict_filenames": false,
+		"ytdlp.cookies_file":       "",
 
 		"metadata.enabled":          false,
 		"metadata.include_text":     true,
@@ -171,7 +176,7 @@ func Default(dataDir string) Config {
 		TransferBudget:     0,
 		RelayMinSizeMB:     8,
 		ChunkRetries:       20,
-		Log:                logConfig{Level: "debug"},
+		Log:                logConfig{Level: "info"},
 		Cache: cacheConfig{
 			TTL:         86400,
 			NumCounters: 1e5,
@@ -191,8 +196,9 @@ func Default(dataDir string) Config {
 			FilenameTemplate: DefaultYtdlpFilenameTemplate,
 		},
 		Web: webConfig{
-			Enable: true,
-			Listen: defaultWebListen,
+			Enable:          true,
+			Listen:          defaultWebListen,
+			MaxUploadSizeMB: DefaultMaxUploadSizeMB,
 		},
 		Metadata: metadataConfig{IncludeText: true},
 		Media:    mediaConfig{},

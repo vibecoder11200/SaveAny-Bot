@@ -63,10 +63,48 @@ func Init(ctx context.Context, path string) {
 	if err := migrate(ctx); err != nil {
 		logger.Fatalf("Database migration failed: %v", err)
 	}
+	if err := EnsureForkSchema(ctx); err != nil {
+		logger.Fatalf("Failed to ensure the fork schema: %v", err)
+	}
 	if err := EnsureWatchChatUniqueIndex(ctx); err != nil {
 		logger.Fatalf("Failed to ensure the watch unique index: %v", err)
 	}
 	logger.Info("Database initialized")
+}
+
+// forkSchemaMissing reports whether any fork table, column or partial index is
+// absent. Split out of EnsureForkSchema so tests can assert that the repair
+// really closes the gap.
+func forkSchemaMissing(ctx context.Context) bool {
+	m := db.WithContext(ctx).Migrator()
+	return !m.HasTable(&SavedFileDedup{}) ||
+		!m.HasTable(&TelegramSavedFile{}) ||
+		!m.HasColumn(&User{}, "MediaFilter") ||
+		!m.HasColumn(&WatchChat{}, "MediaType") ||
+		!m.HasColumn(&WatchChat{}, "StorageID") ||
+		!m.HasColumn(&WatchChat{}, "DirPath") ||
+		!m.HasColumn(&WatchChat{}, "LastMessageID") ||
+		!m.HasIndex(&SavedFileDedup{}, "idx_dedup_fileid") ||
+		!m.HasIndex(&SavedFileDedup{}, "idx_dedup_hash") ||
+		!m.HasIndex(&SavedFileDedup{}, "idx_dedup_chat")
+}
+
+// EnsureForkSchema repairs a database created by upstream's schema ladder
+// before this fork's objects existed. Upstream v1.1.0 claims schema version 2
+// for users.merge_forward, while the fork claimed version 2 first; a database
+// stamped by upstream therefore reports a version the fork's migrate() treats
+// as applied and would reach EnsureWatchChatUniqueIndex without the fork
+// tables, columns or partial indexes. Each repair step is idempotent, so on a
+// current fork database this is a no-op.
+func EnsureForkSchema(ctx context.Context) error {
+	if !forkSchemaMissing(ctx) {
+		return nil
+	}
+	log.FromContext(ctx).Warn("Database is missing fork schema objects; repairing")
+	if err := Transaction(ctx, forkTables); err != nil {
+		return fmt.Errorf("ensure fork schema: %w", err)
+	}
+	return nil
 }
 
 func Close() error {

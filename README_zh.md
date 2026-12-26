@@ -2,6 +2,8 @@
 
 # <img src="docs/static/logo.svg" width="45" align="center"> Save Any Bot
 
+[English](./README.md) | **简体中文**
+
 > **把 Telegram 上的文件转存到多种存储端**
 
 [![Release Date](https://img.shields.io/github/release-date/krau/saveany-bot?label=release)](https://github.com/krau/saveany-bot/releases)
@@ -19,8 +21,12 @@
 > **这是一个 fork**,基于上游 v1 重建:[krau/SaveAny-Bot](https://github.com/krau/SaveAny-Bot)。
 > 新增特性(文档见 [docs/fork/](docs/fork/)):watch 扩展(每-watch 覆盖、专辑过滤、启动补齐)、
 > 三层内容去重(`/history`、`/purge`)、运维命令(`/status`、`/id`)、file-id 秒传、
-> 下载守卫(停滞看门狗、FLOOD_WAIT 计量)、v0→v1 数据导入(`--fork-db`)。
+> 下载守卫(停滞看门狗、FLOOD_WAIT 计量)、v0→v1 数据导入(`--fork-db`)、
+> 连续转发合批(仅交互式,`/watch` 不受影响,见 [merge-forward.md](docs/fork/merge-forward.md))、
+> Web 本地上传(`POST /api/v1/uploads`,默认 4096 MB,见 [web-upload.md](docs/fork/web-upload.md))。
 > 镜像 `Dockerfile.micro` / `Dockerfile.pico` 不含 web 控制台与 ffmpeg/yt-dlp(启动时会警告降级)。
+> 数据库 schema 为 **3**(fork v2 表 + 上游 v1.1.0 的 `merge_forward` 重编号为 v3);上游 v1.1.0
+> 数据库在启动时自动补齐 fork 结构。生产升级见 [cutover 手册](docs/fork/cutover-v1.1.0.md)。
 
 ## 特性
 
@@ -31,6 +37,7 @@
 - 多用户支持
 - 基于规则自动分类整理
 - 监听指定聊天并按过滤器自动转存
+- 从 Web 控制台上传本地文件到任意已配置存储
 - 存储端之间互相传输文件
 - 集成 yt-dlp，下载视频并转存
 - 集成 Aria2，支持直链与磁力链接转存
@@ -54,7 +61,7 @@ docker run -d --name saveany-bot \
     -v ./data:/app/data \
     -v ./downloads:/app/downloads \
     -v ./cache:/app/cache \
-    ghcr.io/krau/saveany-bot:v1-beta
+    ghcr.io/vibecoder11200/saveany-bot:latest
 ```
 
 Web 界面默认监听 `127.0.0.1:28080`。启动日志会输出带访问 Token 的直达地址：
@@ -65,7 +72,7 @@ docker logs saveany-bot | grep -E "Web UI available at|Generated web admin passw
 
 通过 Docker 端口映射访问时，日志中的 `127.0.0.1` 指宿主机；如果 Docker 运行在另一台机器上，请将 `127.0.0.1` 替换为那台机器的 IP。
 
-`v1-beta` 是持续指向最新 v1 Beta 的移动 tag；需要可复现部署时，请改用具体的 beta 版本 tag。
+`latest` 指向最新稳定版；需要可复现部署时，请改用具体的版本 tag（如 `1.0.0`）。
 
 直接运行二进制文件时，可通过命令行指定监听地址：
 

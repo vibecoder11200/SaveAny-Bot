@@ -11,6 +11,7 @@ import (
 	"github.com/krau/SaveAny-Bot/common/utils/tgutil"
 	"github.com/krau/SaveAny-Bot/config"
 	"github.com/krau/SaveAny-Bot/pkg/tfile"
+	"github.com/krau/mygotg/ext"
 )
 
 const resumeStateVersion = 1
@@ -83,25 +84,69 @@ func removeResumeState(path string) error {
 // already complete, for example if the process stopped between download and
 // cleanup.
 func CleanupResumeState(ctx context.Context, statePath string) {
+	CleanupResumeStateAny(ctx, nil, statePath)
+}
+
+// CleanupResumeStateAny releases a persisted relay message using the client
+// attached to ctx or the first working candidate in clients.
+func CleanupResumeStateAny(ctx context.Context, clients []*ext.Context, statePath string) {
 	state, err := loadResumeState(statePath)
 	if err != nil || state == nil {
 		return
 	}
-	extCtx := tgutil.ExtFromContext(ctx)
-	if extCtx == nil {
+	// Keep the sidecar until the message is gone: it is the only pointer to
+	// the forwarded copy, and deleting it first would orphan that copy when
+	// the delete fails (no client during boot, flood wait, timeout).
+	if config.C().Telegram.RelayKeepMessages {
 		if err := removeResumeState(statePath); err != nil {
 			log.FromContext(ctx).Warnf("Failed to remove relay resume state: %v", err)
 		}
+		log.FromContext(ctx).Debugf("Relay message %d kept by configuration", state.RelayMessageID)
 		return
 	}
-	relayed := &relayFile{
-		primary:        extCtx,
-		relayChatID:    state.RelayChatID,
-		relayMessageID: state.RelayMessageID,
-		keepMessages:   config.C().Telegram.RelayKeepMessages,
-		statePath:      statePath,
+	ordered := collectRelayClients(ctx, clients)
+	if len(ordered) == 0 {
+		log.FromContext(ctx).Warnf("Relay message %d cleanup skipped: no telegram client available; state kept for a later attempt", state.RelayMessageID)
+		return
 	}
-	relayed.cleanup(ctx)
+	var lastErr error
+	for _, client := range ordered {
+		if lastErr = deleteRelayMessage(ctx, client, state.RelayChatID, state.RelayMessageID); lastErr == nil {
+			break
+		}
+	}
+	if lastErr != nil {
+		log.FromContext(ctx).Warnf("Relay message %d cleanup failed: %v; state kept for a later attempt", state.RelayMessageID, lastErr)
+		return
+	}
+	if err := removeResumeState(statePath); err != nil {
+		log.FromContext(ctx).Warnf("Failed to remove relay resume state: %v", err)
+	}
+}
+
+func collectRelayClients(ctx context.Context, extra []*ext.Context) []*ext.Context {
+	seen := make(map[*ext.Context]struct{}, len(extra)+2)
+	out := make([]*ext.Context, 0, len(extra)+2)
+	appendClient := func(c *ext.Context) {
+		if c == nil {
+			return
+		}
+		if _, ok := seen[c]; ok {
+			return
+		}
+		seen[c] = struct{}{}
+		out = append(out, c)
+	}
+	if ctx != nil {
+		appendClient(tgutil.ExtFromContext(ctx))
+		if extCtx, ok := ctx.(*ext.Context); ok {
+			appendClient(extCtx)
+		}
+	}
+	for _, c := range extra {
+		appendClient(c)
+	}
+	return out
 }
 
 func (s *resumeState) matches(identity tfile.FileIdentity) bool {

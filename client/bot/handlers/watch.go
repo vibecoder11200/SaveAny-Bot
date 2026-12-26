@@ -465,6 +465,9 @@ func (w *watchMediaGroupHandler) take(chatID int64, userID uint) ([]tfile.TGFile
 	if len(w.timers[chatID]) == 0 {
 		delete(w.timers, chatID)
 	}
+	if len(w.deadlines[chatID]) == 0 {
+		delete(w.deadlines, chatID)
+	}
 	return files, callback
 }
 
@@ -623,10 +626,18 @@ func processMediaEventForWatch(botCtx *ext.Context, event userclient.MediaMessag
 	logger := log.FromContext(ctx)
 	file := event.File
 
-	// Live × catch-up overlap guard (singles): anything at or below the
-	// cursor has already been observed — a backfill page or a debounce
-	// re-delivery must not enqueue it twice.
-	if cur, ok, err := database.CurrentWatchCursor(ctx, watch.ID); err == nil && ok && int64(event.MessageID) <= cur {
+	// Live × catch-up overlap guard: claims are exact per message. Live
+	// events keep the cursor guard (a reconnect can redeliver old updates),
+	// but backfill must NOT compare against the live-mutating cursor: one
+	// live post during collection would advance it past the whole offline
+	// backlog and silently skip it. Both paths claim the ID so exactly one
+	// of them processes it.
+	if opts.live {
+		if cur, ok, err := database.CurrentWatchCursor(ctx, watch.ID); err == nil && ok && int64(event.MessageID) <= cur {
+			return
+		}
+	}
+	if !watchLiveSeenSet.claim(watch.ID, int64(event.MessageID)) {
 		return
 	}
 

@@ -9,5 +9,17 @@ cache/
 docs/
 docker-compose.*
 playwright/
+tmp/
+temp/
+dist/
+public/
+testplugins/
+saveany-bot
+.aws/
+.codegraph/
+.hugo_build.lock
 web/ui/node_modules
-web/dist
+# Keep the tracked web/dist/.gitkeep in the context: micro/pico build without
+# the web stage and their embed pattern (all:dist) fails on a missing dir.
+web/dist/*
+!web/dist/.gitkeep

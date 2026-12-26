@@ -182,6 +182,7 @@ func userResponse(user *database.User, namesByID map[uint]string) UserResponse {
 		ConflictStrategy:   user.ConflictStrategy,
 		WatchNotify:        user.WatchNotify,
 		MediaFilter:        user.MediaFilter,
+		MergeForward:       user.MergeForward,
 		StorageFilter:      UserStorageFilter{StorageIDs: ids, StorageNames: names, Mode: user.StorageFilterMode.Normalize()},
 	}
 }
@@ -230,6 +231,9 @@ func applyUserPatch(ctx context.Context, user *database.User, patch UserPatch) m
 		} else {
 			user.MediaFilter = strings.TrimSpace(*patch.MediaFilter)
 		}
+	}
+	if patch.MergeForward != nil {
+		user.MergeForward = *patch.MergeForward
 	}
 	if patch.StorageFilter != nil {
 		for _, id := range patch.StorageFilter.StorageIDs {

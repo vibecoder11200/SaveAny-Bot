@@ -83,6 +83,7 @@ saveany-bot watch -p <路径> -s <存储名> [-d <目录>] [选项]
 - 相对子目录结构会被保留: 以 `--path ./inbox` 为例, 写入 `./inbox/sub/file.txt` 的文件会被上传到 `<目标目录>/sub/file.txt`.
 - `watch` 会一直运行直到被中断 (如 `Ctrl-C` / `SIGINT`), 退出前会等待所有进行中的上传完成.
 - 重试次数遵循 设置中的全局 `retry` 值, 各次重试之间间隔 `--retry-delay`.
+- 被 Telegram 存储的 `skip_large` 策略跳过的文件按“跳过”处理：`upload` 子命令以非零状态退出（文件未保存），`watch` 继续监听。
 - `telegram` 类型的存储会自动启动 Bot 客户端来执行上传.
 
 {{< hint warning >}}

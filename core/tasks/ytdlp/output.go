@@ -37,6 +37,13 @@ var forbiddenYtdlpFlags = map[string]struct{}{
 	"--plugin-dirs":          {},
 	"--update":               {},
 	"--update-to":            {},
+	// File-writing options with a caller-chosen path.
+	"--print-to-file":        {},
+	"--download-archive":     {},
+	"--write-link":           {},
+	"--write-annotations":    {},
+	// Points yt-dlp at an arbitrary ffmpeg binary (code execution).
+	"--ffmpeg-location":      {},
 }
 
 func validateCustomFlags(flags []string) error {

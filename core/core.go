@@ -23,8 +23,10 @@ var (
 	queueInstance *queue.TaskQueue[Executable]
 	workerWG      sync.WaitGroup
 
-	taskSinkFactoryMu sync.RWMutex
-	taskSinkFactory   func(Executable) taskevent.Sink
+	taskSinkFactoryMu  sync.RWMutex
+	taskSinkFactory    func(Executable) taskevent.Sink
+	artifactCleanersMu sync.RWMutex
+	artifactCleaners   = make(map[tasktype.TaskType]ArtifactCleaner)
 )
 
 // initQueue lazily creates the shared task queue.
@@ -61,134 +63,37 @@ type ParamSource interface {
 	TaskParams() (json.RawMessage, error)
 }
 
+// ArtifactCleaner cleans up persisted or in-memory artifacts left by a
+// terminated task. task may be nil when cleaning from a persisted record.
+type ArtifactCleaner func(ctx context.Context, record *database.TaskRecord, task Executable)
+
 func worker(ctx context.Context, qe *queue.TaskQueue[Executable], semaphore chan struct{}) {
 	defer workerWG.Done()
 	logger := log.FromContext(ctx)
-	execHooks := config.C().Hook.Exec
 	for {
 		semaphore <- struct{}{}
 		qtask, err := qe.Get()
 		if err != nil {
+			<-semaphore
 			if !errors.Is(err, queue.ErrQueueClosed) {
 				logger.Error("Failed to get task from queue:", err)
 			}
-			break // queue closed and empty
+			return
 		}
-		exe := qtask.Data
-		taskCtx := qtask.Context()
-		recordCtx := context.WithoutCancel(taskCtx)
-		logger.Infof("Processing task: %s", exe.TaskID())
-		taskevent.Emit(taskCtx, taskevent.Event{TaskID: exe.TaskID(), Phase: taskevent.PhaseStart})
-		if err := ExecCommandString(taskCtx, execHooks.TaskBeforeStart); err != nil {
-			logger.Errorf("Failed to execute before start hook for task %s: %v", exe.TaskID(), err)
-		}
-		startedAt := time.Now()
-		if dbErr := database.UpdateTaskRecord(recordCtx, exe.TaskID(), map[string]any{
-			"status":     taskstatus.Running.String(),
-			"started_at": startedAt,
-		}); dbErr != nil {
-			logger.Errorf("Failed to update task record for %s: %v", exe.TaskID(), dbErr)
-		}
-		err = exe.Execute(taskCtx)
-		items := collectItemResults(exe)
-		failedItems := countItems(items, ItemStatusFailed)
-		status := taskstatus.Completed.String()
-		if err != nil {
-			if errors.Is(taskCtx.Err(), context.Canceled) {
-				current, dbErr := database.GetTaskRecord(recordCtx, exe.TaskID())
-				if dbErr == nil && current.Status == taskstatus.Cancelled.String() {
-					status = taskstatus.Cancelled.String()
-					logger.Infof("Task %s was canceled", exe.TaskID())
-					if err := ExecCommandString(ctx, execHooks.TaskCancel); err != nil {
-						logger.Errorf("Failed to execute cancel hook for task %s: %v", exe.TaskID(), err)
-					}
-				} else {
-					// Process shutdown cancels task contexts; leave the record queued
-					// so the next start can resume it from persisted cache.
-					status = taskstatus.Queued.String()
-					logger.Infof("Task %s interrupted; it will resume after restart", exe.TaskID())
-				}
-			} else {
-				status = taskstatus.Failed.String()
-				logger.Errorf("Failed to execute task %s: %v", exe.TaskID(), err)
-				if err := ExecCommandString(ctx, execHooks.TaskFail); err != nil {
-					logger.Errorf("Failed to execute fail hook for task %s: %v", exe.TaskID(), err)
-				}
-			}
-		} else if failedItems > 0 {
-			status = taskstatus.Partial.String()
-			logger.Warnf("Task %s finished with %d failed files", exe.TaskID(), failedItems)
-			if err := ExecCommandString(ctx, execHooks.TaskFail); err != nil {
-				logger.Errorf("Failed to execute fail hook for task %s: %v", exe.TaskID(), err)
-			}
-		} else {
-			logger.Infof("Task %s completed successfully", exe.TaskID())
-			if err := ExecCommandString(ctx, execHooks.TaskSuccess); err != nil {
-				logger.Errorf("Failed to execute success hook for task %s: %v", exe.TaskID(), err)
-			}
-		}
-		if len(items) > 0 && status != taskstatus.Queued.String() {
-			records := make([]database.TaskItemRecord, 0, len(items))
-			for _, item := range items {
-				records = append(records, database.TaskItemRecord{
-					Index:        item.Index,
-					Name:         item.Name,
-					Path:         item.Path,
-					StorageName:  item.StorageName,
-					StorageID:    item.StorageID,
-					Status:       string(item.Status),
-					Error:        item.Error,
-					Size:         item.Size,
-					SourceChatID: item.SourceChatID,
-					SourceMsgID:  item.SourceMessageID,
-				})
-			}
-			if dbErr := database.ReplaceTaskItems(recordCtx, exe.TaskID(), records); dbErr != nil {
-				logger.Errorf("Failed to store task items for %s: %v", exe.TaskID(), dbErr)
-			}
-			metadataRecords := make([]database.TaskItemMetadata, 0, len(items))
-			for _, item := range items {
-				if item.MetadataJSON == "" {
-					continue
-				}
-				metadataRecords = append(metadataRecords, database.TaskItemMetadata{
-					ItemIndex:       item.Index,
-					Version:         item.MetadataVersion,
-					SourceChatID:    item.SourceChatID,
-					SourceMessageID: item.SourceMessageID,
-					JSON:            item.MetadataJSON,
-				})
-			}
-			if dbErr := database.ReplaceTaskItemMetadata(recordCtx, exe.TaskID(), metadataRecords); dbErr != nil {
-				logger.Errorf("Failed to store task metadata for %s: %v", exe.TaskID(), dbErr)
-			}
-		}
-		recordFields := map[string]any{"status": status}
-		if status == taskstatus.Queued.String() {
-			recordFields["started_at"] = nil
-			recordFields["finished_at"] = nil
-			recordFields["error"] = ""
-		} else {
-			recordFields["finished_at"] = time.Now()
-		}
-		if status == taskstatus.Partial.String() {
-			recordFields["error"] = partialError(items)
-		} else if err != nil && status != taskstatus.Cancelled.String() {
-			recordFields["error"] = err.Error()
-		}
-		if dbErr := database.UpdateTaskRecord(recordCtx, exe.TaskID(), recordFields); dbErr != nil {
-			logger.Errorf("Failed to finish task record for %s: %v", exe.TaskID(), dbErr)
-		}
-		taskevent.Emit(taskCtx, taskevent.Event{
-			TaskID:    exe.TaskID(),
-			Phase:     taskevent.PhaseDone,
-			Err:       err,
-			Partial:   failedItems > 0 && err == nil,
-			Cancelled: status == taskstatus.Cancelled.String(),
-		})
+		runTask(ctx, qtask)
 		qe.Done(qtask.ID)
+		cleanupAfterWorker(ctx, qtask)
 		<-semaphore
 	}
+}
+
+// cleanupAfterWorker closes the window where a cancellation lands after
+// runTask persisted Queued (an interruption) but before the queue released
+// the task: CancelTask sees IsRunning still true and skips its own artifact
+// cleanup, so the worker must run it once the queue no longer owns the task.
+// The call is idempotent for tasks that already cleaned up in runTask.
+func cleanupAfterWorker(ctx context.Context, qtask *queue.Task[Executable]) {
+	cleanupTerminalTask(context.WithoutCancel(ctx), qtask.ID, qtask.Data)
 }
 
 // coreStartTime anchors /status uptime. It is set once in Run; before
@@ -242,6 +147,25 @@ func SetTaskSinkFactory(factory func(Executable) taskevent.Sink) {
 	taskSinkFactoryMu.Lock()
 	taskSinkFactory = factory
 	taskSinkFactoryMu.Unlock()
+}
+
+// RegisterArtifactCleaner registers a cleanup callback for terminated tasks of
+// taskType. Passing nil clears any previously registered cleaner.
+func RegisterArtifactCleaner(taskType tasktype.TaskType, cleaner ArtifactCleaner) {
+	artifactCleanersMu.Lock()
+	if cleaner == nil {
+		delete(artifactCleaners, taskType)
+	} else {
+		artifactCleaners[taskType] = cleaner
+	}
+	artifactCleanersMu.Unlock()
+}
+
+func artifactCleanerFor(taskType tasktype.TaskType) ArtifactCleaner {
+	artifactCleanersMu.RLock()
+	cleaner := artifactCleaners[taskType]
+	artifactCleanersMu.RUnlock()
+	return cleaner
 }
 
 func taskSinkFor(task Executable, source string) taskevent.Sink {
@@ -301,17 +225,13 @@ func AddTaskWithSource(ctx context.Context, task Executable, source string) erro
 		if sink != nil {
 			sink.Emit(taskevent.Event{TaskID: task.TaskID(), Phase: taskevent.PhaseDone, Err: err})
 		}
-		// FORK DIVERGENCE (preserve on upstream merges): upstream deletes the
-		// TaskRecord unconditionally here. A queue.ErrQueueClosed is the
-		// shutdown corner: the watch intake has already advanced its cursor
-		// past the event, so deleting the record would lose the file for
-		// good (no record, cursor past it). Keeping the record mirrors the
-		// fork's journal semantics — resume.Run re-queues it next boot.
-		if errors.Is(err, queue.ErrQueueClosed) {
-			logger.Warnf("Queue closed while adding task %s; record kept for restart recovery", task.TaskID())
-			return err
-		}
-		if dbErr := database.DeleteTaskRecord(ctx, task.TaskID()); dbErr != nil {
+		// The watch path advances its cursor only after a message resolves,
+		// so a closed queue leaves the source message re-fetchable by the
+		// next boot's catch-up. Keeping the record would let resume replay
+		// the same message as well — two task IDs, no dedup row yet, one
+		// double save. Upload records are worse: the handler removes staging
+		// when the enqueue report fails, so a kept record can never succeed.
+		if dbErr := database.DeleteTaskRecord(context.WithoutCancel(ctx), task.TaskID()); dbErr != nil {
 			logger.Errorf("Failed to remove task record for %s: %v", task.TaskID(), dbErr)
 		}
 		return err
@@ -345,53 +265,6 @@ func EnqueueExisting(ctx context.Context, task Executable) error {
 		ctx = taskevent.WithSink(ctx, sink)
 	}
 	return initQueue().Add(queue.NewTask(ctx, task.TaskID(), task.Title(), task))
-}
-
-func CancelTask(ctx context.Context, id string) error {
-	q := initQueue()
-	if q.Has(id) {
-		task, _ := q.GetTask(id)
-		// Persist the cancellation before canceling the context so the worker
-		// can distinguish it from a process shutdown and does not requeue it.
-		if dbErr := database.UpdateTaskRecord(context.WithoutCancel(ctx), id, map[string]any{
-			"status":      taskstatus.Cancelled.String(),
-			"finished_at": time.Now(),
-		}); dbErr != nil {
-			log.FromContext(ctx).Errorf("Failed to cancel task record for %s: %v", id, dbErr)
-		}
-		err := q.CancelTask(id)
-		if err == nil && task != nil {
-			taskevent.Emit(task.Context(), taskevent.Event{
-				TaskID:    id,
-				Phase:     taskevent.PhaseDone,
-				Cancelled: true,
-			})
-		}
-		return err
-	}
-	// A queued record may not be in the queue yet while restart recovery waits
-	// for a Telegram client.
-	record, err := database.GetTaskRecord(ctx, id)
-	if err != nil {
-		return fmt.Errorf("task %s does not exist", id)
-	}
-	if isTerminalTaskStatus(record.Status) {
-		return fmt.Errorf("task %s is not active", id)
-	}
-	if dbErr := database.UpdateTaskRecord(context.WithoutCancel(ctx), id, map[string]any{
-		"status":      taskstatus.Cancelled.String(),
-		"finished_at": time.Now(),
-	}); dbErr != nil {
-		return dbErr
-	}
-	if q.Has(id) {
-		return q.CancelTask(id)
-	}
-	return nil
-}
-
-func isTerminalTaskStatus(status string) bool {
-	return taskstatus.Status(status).IsTerminal()
 }
 
 func GetLength(ctx context.Context) int {

@@ -42,6 +42,9 @@ RUN addgroup -S saveany && adduser -S -G saveany saveany && \
     mkdir -p /data && chown saveany:saveany /data && \
     chmod +x /app/saveany-bot
 
+# Relative defaults (cache/, downloads/) must land in the writable data dir.
+WORKDIR /data
+
 USER saveany
 
 VOLUME ["/data"]

@@ -1,0 +1,74 @@
+# Phase 9 — post-cook final report
+
+Branch: `migrate/upstream-v1.1.0`
+Merge commit: `0b31efd` (parents `67bec85` fork main, `e9d5a93` upstream v1.1.0)
+Review-fix commits: `c7d2399` (image fixes), `f692f3a` (Critical/High + cheap Mediums),
+`c51000e` (simplifier pass)
+
+## Review
+
+Four parallel lenses ran over `git diff upstream/main..HEAD` and the upstream side of
+the resolved files. Findings, dispositions and evidence live in
+[review-findings.md](./review-findings.md).
+
+| Severity | Found | Fixed | Deferred |
+|----------|-------|-------|----------|
+| Critical | 1 | 1 | 0 |
+| High | 5 | 5 | 0 |
+| Medium | 14 | 13 | 1 (M9 resume-bitmap fsync) |
+| Low | 9 | 5 | 2 (L2 publish TOCTOU, L4 Windows separators, L9 live-album flush) |
+
+- User decision (H5): reversed the fork's `ErrQueueClosed` record retention. The
+  watch cursor only advances on resolution, so catch-up re-fetches; upload staging
+  is removed when the enqueue report fails. The retention test now asserts deletion.
+- Simplifier pass found a real regression in the first catch-up fix (catch-up and
+  the shared intake both claimed the message ID, dropping every backfilled message).
+  The duplicate claim was removed; the focused re-review verified no drop and no
+  double-process, and the e2e watch catch-up test passes.
+- Remaining Medium/Low are documented residuals, not open Critical/High.
+
+## Matrix (final tree, `-count=1`)
+
+| Command | Result | Time |
+|---------|--------|------|
+| `go build ./...` | PASS | 5s |
+| `go build -tags=no_jsparser,no_playwright ./...` | PASS | 7s |
+| `go build -tags=sqlite_glebarez ./...` | PASS | 9s |
+| `go vet ./...` | PASS | 2s |
+| `go test ./...` | PASS | 18s |
+| `go test -tags=sqlite_glebarez ./...` | PASS | 30s |
+| `go test -tags=e2e ./e2e/...` | PASS | 29s |
+| `go test -tags=e2e ./e2e/telegram/...` | PASS | 9s |
+| `go test -race ./core/... ./pkg/queue/... ./storage/telegram/...` | PASS | 26s |
+
+## Artifacts
+
+- `saveany-bot.exe` 1.1.0-fork.1 (CGO 0, UI embedded, built from `c51000e`, sha256 `a19958f4967ec5b7`): `/api/v1/meta` reports
+  `version 1.1.0-fork.1`, `schema_version 3`; UI served; web upload completes.
+- Images (local, not pushed): `ghcr.io/vibecoder11200/saveany-bot:1.1.0-fork.1`,
+  `…-micro`, `…-pico`.
+  - main: UI + ffmpeg 9.1 + yt-dlp 2026.12.12; web upload to local storage completes.
+  - micro/pico: API on a fresh named volume; web upload completes; pico seeds `/data`
+    for uid 65534 and both work from `/data`.
+- No tag or push was created: Phase 8's push/tag step is user-gated and still open.
+
+## Residual risks / open items
+
+1. **Production DB rehearsal** — the production data dir was not on this machine.
+   The 2→3 upgrade, switch, rollback, stock-upstream adoption and handoff were
+   rehearsed on a production-shaped DB created by the pre-merge binary
+   ([phase-07-db-rehearsal.md](./phase-07-db-rehearsal.md)). Repeating it on a copy of
+   the real DB is a hard cutover precondition.
+2. **M9 resume bitmap fsync** — block-completion markers can be durable before the
+   data pages on power loss (silent zero-hole). Needs a file-sync design change.
+3. **L2 local publish TOCTOU** — no-replace falls back to an unchecked rename on
+   hardlink-less filesystems.
+4. **L4 Windows path separators** — local storage returns OS-native separators in
+   persisted task paths; the e2e normalizes.
+5. **L9 catch-up flush** — `FlushChat` can split a live album that is still inside
+   its arrival window during boot backfill.
+6. **gotd 0.180 real-client behavior** — unit/e2e fakes cannot cover every Telegram
+   RPC shape; smoke the release image with a test bot before announcing.
+7. **Release push/tag** — `v1.1.0-fork.1` tag and GitHub/Docker publication await the
+   user's explicit go-ahead; workflows are fixed to publish it as a non-prerelease
+   release on the fork registry.

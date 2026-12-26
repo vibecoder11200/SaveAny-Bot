@@ -31,16 +31,38 @@ func sessionFromContext(ctx context.Context) *database.WebSession {
 	return session
 }
 
+const (
+	// loginLimiterMaxEntries bounds the per-client map: a rotating source
+	// (IPv6 /64, a proxy pool) must not grow memory without limit.
+	loginLimiterMaxEntries = 4096
+	// loginLimiterTTL is how long an idle client bucket is kept.
+	loginLimiterTTL = time.Hour
+)
+
+// verifySlots caps concurrent password hashes. bcrypt cost 12 is ~250 ms of
+// CPU; the limiters below bound the request rate, this bounds the parallelism
+// so a burst cannot occupy every core.
+var verifySlots = make(chan struct{}, 4)
+
+func acquireVerifySlot() func() {
+	verifySlots <- struct{}{}
+	return func() { <-verifySlots }
+}
+
 type loginLimiter struct {
 	mu       sync.Mutex
 	limiter  map[string]*rate.Limiter
 	lastSeen map[string]time.Time
+	// global bounds the total attempt rate regardless of source address, so
+	// address rotation cannot drive unbounded bcrypt work.
+	global *rate.Limiter
 }
 
 func newLoginLimiter() *loginLimiter {
 	return &loginLimiter{
 		limiter:  make(map[string]*rate.Limiter),
 		lastSeen: make(map[string]time.Time),
+		global:   rate.NewLimiter(rate.Every(3*time.Second), 20),
 	}
 }
 
@@ -59,6 +81,22 @@ func (l *loginLimiter) cleanup(maxAge time.Duration) {
 func (l *loginLimiter) allow(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if !l.global.Allow() {
+		return false
+	}
+	if _, ok := l.lastSeen[key]; !ok && len(l.limiter) >= loginLimiterMaxEntries {
+		// Evict the least recently seen client. It regains a full bucket, but
+		// the global limit still bounds the aggregate rate.
+		var oldestKey string
+		var oldest time.Time
+		for k, seen := range l.lastSeen {
+			if oldestKey == "" || seen.Before(oldest) {
+				oldestKey, oldest = k, seen
+			}
+		}
+		delete(l.limiter, oldestKey)
+		delete(l.lastSeen, oldestKey)
+	}
 	l.lastSeen[key] = time.Now()
 	lim, ok := l.limiter[key]
 	if !ok {
@@ -66,6 +104,26 @@ func (l *loginLimiter) allow(key string) bool {
 		l.limiter[key] = lim
 	}
 	return lim.Allow()
+}
+
+// loginClientKey keys the limiter. Behind the documented reverse proxy the
+// socket peer is the proxy for every client, so keying on RemoteAddr alone
+// lets one attacker exhaust the shared bucket and lock the admin out. When the
+// peer is loopback/private (a local proxy), use the last X-Forwarded-For hop
+// (appended by the nearest proxy). A directly exposed public peer is used
+// as-is: forwarded headers are client-spoofable and are ignored there.
+func loginClientKey(r *http.Request) string {
+	host := remoteHost(r)
+	ip := net.ParseIP(host)
+	if ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()) {
+		if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
+			parts := strings.Split(forwarded, ",")
+			if candidate := net.ParseIP(strings.TrimSpace(parts[len(parts)-1])); candidate != nil {
+				return candidate.String()
+			}
+		}
+	}
+	return host
 }
 
 func randomToken() (string, error) {
@@ -87,8 +145,10 @@ func (s *server) isPublic(r *http.Request) bool {
 }
 
 func (s *server) authToken() string {
-	if token := strings.TrimSpace(s.deps.Settings.Config().Web.APIToken); token != "" {
-		return token
+	if s.deps.Settings != nil {
+		if token := strings.TrimSpace(s.deps.Settings.Config().Web.APIToken); token != "" {
+			return token
+		}
 	}
 	return s.deps.WebToken
 }
@@ -138,8 +198,20 @@ func (s *server) authMiddleware(next http.Handler) http.Handler {
 	})
 }
 
+func remoteHost(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
 func (s *server) tokenLogin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if !s.logins.allow(loginClientKey(r)) {
+		WriteError(w, http.StatusTooManyRequests, "too_many_attempts", "too many login attempts")
+		return
+	}
 	if !s.validToken(strings.TrimSpace(r.URL.Query().Get("token"))) {
 		WriteError(w, http.StatusUnauthorized, "invalid_token", "invalid access token")
 		return
@@ -152,11 +224,7 @@ func (s *server) tokenLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) login(w http.ResponseWriter, r *http.Request) {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
-	}
-	if !s.logins.allow(host) {
+	if !s.logins.allow(loginClientKey(r)) {
 		WriteError(w, http.StatusTooManyRequests, "too_many_attempts", "too many login attempts")
 		return
 	}
@@ -167,7 +235,10 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "invalid_request", "invalid request body")
 		return
 	}
-	if !s.deps.Settings.VerifyAdminPassword(body.Password) {
+	release := acquireVerifySlot()
+	ok := s.deps.Settings.VerifyAdminPassword(body.Password)
+	release()
+	if !ok {
 		WriteError(w, http.StatusUnauthorized, "invalid_credentials", "invalid password")
 		return
 	}
@@ -215,6 +286,10 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 			log.FromContext(r.Context()).Warnf("Failed to delete web session: %v", err)
 		}
 	}
+	secureCookie := false
+	if s.deps.Settings != nil {
+		secureCookie = s.deps.Settings.Config().Web.SecureCookie
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    "",
@@ -222,6 +297,7 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 		MaxAge:   -1,
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
+		Secure:   secureCookie,
 	})
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -263,10 +339,13 @@ func (s *server) changePassword(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) sessionCleanup(ctx context.Context) {
-	if err := database.DeleteExpiredWebSessions(ctx); err != nil {
-		log.FromContext(ctx).Warnf("Failed to delete expired web sessions: %v", err)
+	sweep := func() {
+		if err := database.DeleteExpiredWebSessions(ctx); err != nil {
+			log.FromContext(ctx).Warnf("Failed to delete expired web sessions: %v", err)
+		}
+		s.logins.cleanup(loginLimiterTTL)
 	}
-	s.logins.cleanup(24 * time.Hour)
+	sweep()
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
 	for {
@@ -274,10 +353,7 @@ func (s *server) sessionCleanup(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := database.DeleteExpiredWebSessions(ctx); err != nil {
-				log.FromContext(ctx).Warnf("Failed to delete expired web sessions: %v", err)
-			}
-			s.logins.cleanup(24 * time.Hour)
+			sweep()
 		}
 	}
 }

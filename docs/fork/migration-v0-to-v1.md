@@ -126,17 +126,56 @@ skip it.
   Verify in order: test-connection (`POST /api/v1/storages/test`), save one
   file, confirm the object in the bucket.
 
+## Fork v1.1.0 upgrade (schema 2 → 3)
+
+The fork owns schema 2; upstream v1.1.0's `users.merge_forward` step ships as
+version 2 upstream and is renumbered to **3** here. Upgrading a production
+fork install (already schema 2):
+
+1. Stop the bot. Copy the data dir (DB + `-wal`/`-shm`, cache/temp, storage
+   roots) to a new path; keep the old dir untouched.
+2. Run the new binary against the copy. Watch for `Database initialized` and a
+   migration to version 3; `EnsureForkSchema` runs as a no-op repair.
+3. Verify:
+
+```sql
+SELECT COALESCE(MAX(version),0) FROM schema_migrations; -- 3
+SELECT COUNT(*) FROM pragma_table_info('users') WHERE name = 'merge_forward'; -- 1
+SELECT COUNT(*) FROM pragma_table_info('users') WHERE name = 'media_filter';  -- 1
+PRAGMA integrity_check; -- ok
+```
+
+   `GET /api/v1/meta` (Bearer token) returns `schema_version: 3`; user/watch/
+   dedup counts match the pre-upgrade copy.
+4. Point the service at the upgraded copy (see
+   [cutover-v1.1.0.md](cutover-v1.1.0.md)); the old dir is the instant
+   rollback.
+
+A database created by **stock upstream v1.1.0** (schema rows 1 and 2,
+`merge_forward` present, no fork tables) boots on the fork too:
+`EnsureForkSchema` creates the fork tables, columns and partial indexes
+idempotently instead of failing in the watch-index step.
+
 ## Rollback
 
 - **Back to v0**: the v0 data dir is untouched by construction — stop v1 and
   start the v0 binary on the old dir.
-- **To upstream v1**: once migration 2 is applied, upstream v1 binaries
-  refuse the fork database (schema version newer than supported). To hand the
-  DB to upstream, delete the fork schema version row and drop the fork
-  tables/indexes:
+- **Fork v1.1.0 → pre-merge fork (schema 2)**: stop, restore the backup data
+  dir (the old binary refuses a v3 row). Deleting
+  `DELETE FROM schema_migrations WHERE version = 3` also makes a schema-3 DB
+  acceptable to a schema-2 fork binary; the `merge_forward` column is additive
+  and ignored by it.
+- **Fork → upstream v1.1.0 (schema 2)**: upstream v1.1.0 supports up to 2.
+  On a throwaway copy:
 
 ```sql
-DELETE FROM schema_migrations WHERE version > 1;
+DELETE FROM schema_migrations WHERE version = 3;
+```
+
+  Fork tables/columns/indexes are ignored by upstream; drop them only if a
+  clean handoff is wanted:
+
+```sql
 DROP TABLE IF EXISTS saved_file_dedups;
 DROP TABLE IF EXISTS telegram_saved_files;
 DROP INDEX IF EXISTS idx_dedup_fileid;
@@ -144,9 +183,11 @@ DROP INDEX IF EXISTS idx_dedup_hash;
 DROP INDEX IF EXISTS idx_dedup_chat;
 ```
 
-  Watch extension columns and `users.media_filter` are additive; upstream's
-  AutoMigrate tolerates them but its code ignores them. The watch cursor
-  (`last_message_id`) is preserved by this downgrade.
+  Booting the fork again recreates the missing fork objects via
+  `EnsureForkSchema` without data loss.
+- **Fork → upstream v1.0.x (schema 1)**: additionally
+  `DELETE FROM schema_migrations WHERE version >= 2` and drop the fork
+  objects above.
 - Selfupdate only selects releases from the fork repository
   (`vibecoder11200/SaveAny-Bot`), so it can never pull an upstream binary
   over a fork install. Fork releases must carry fork tags.

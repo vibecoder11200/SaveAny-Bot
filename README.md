@@ -28,6 +28,10 @@
 >   layers, fail-open, per (user, storage); `/history` + `/purge` in [ops.md](docs/fork/ops.md).
 > - **Ops commands** — [ops.md](docs/fork/ops.md): `/status` (owner-gated instance health),
 >   `/id` (userbot-preferring entity resolve), queue positions in `/tasks`.
+> - **Merge forwards** — [merge-forward.md](docs/fork/merge-forward.md): per-user timed batching of
+>   forwarded media into one new subdirectory; interactive only, `/watch` unchanged.
+> - **Web upload** — [web-upload.md](docs/fork/web-upload.md): `POST /api/v1/uploads` stages a local
+>   file and saves it to any storage (4096 MB default cap, resume and cleanup included).
 > - **Resend by file ID** for telegram→telegram saves (no re-download/re-upload).
 > - **Download guards**: stall watchdog, FLOOD_WAIT meter, edit-flood backoff on progress messages.
 > - **v0→v1 data importer** — [migration-v0-to-v1.md](docs/fork/migration-v0-to-v1.md): one-shot
@@ -36,7 +40,9 @@
 > Images: `Dockerfile.micro` (alpine + curl) and `Dockerfile.pico` (scratch, `sqlite_glebarez`) build
 > WITHOUT the web console bundle (API serves, UI blank) and WITHOUT ffmpeg/yt-dlp (telegram auto-split
 > and yt-dlp parsing degrade; absence is warned at config time). Migrating production from v0:
-> [migration guide](docs/fork/migration-v0-to-v1.md).
+> [migration guide](docs/fork/migration-v0-to-v1.md). Database schema is **3** (fork v2 tables +
+> upstream v1.1.0's `merge_forward` renumbered to v3); stock upstream v1.1.0 databases are repaired
+> on boot. Production upgrade: [cutover runbook](docs/fork/cutover-v1.1.0.md).
 
 ## 🎯 Features
 
@@ -47,6 +53,7 @@
 - Multi-user support
 - Auto organize files based on storage rules
 - Watch specified chats and auto-save messages, with filters
+- Upload local files from the web console to any configured storage
 - Transfer files between different storage backends
 - Integrate with yt-dlp to download and save media from 1000+ websites
 - Aria2 integration to download files from URLs/magnets and save to storages
@@ -70,7 +77,7 @@ docker run -d --name saveany-bot \
     -v ./data:/app/data \
     -v ./downloads:/app/downloads \
     -v ./cache:/app/cache \
-    ghcr.io/krau/saveany-bot:v1-beta
+    ghcr.io/vibecoder11200/saveany-bot:latest
 ```
 
 The web UI listens on `127.0.0.1:28080` by default. The startup log prints a direct URL with an access token:
@@ -81,7 +88,7 @@ docker logs saveany-bot | grep -E "Web UI available at|Generated web admin passw
 
 The logged `127.0.0.1` URL is the host-side address when the port is published. If Docker runs on another machine, replace `127.0.0.1` with that machine's IP.
 
-`v1-beta` is the moving beta channel. Pin an exact image tag when you need a reproducible deployment.
+`latest` tracks the newest stable release (including fork releases such as `1.1.0-fork.1`). Pin an exact image tag such as `1.1.0-fork.1` when you need a reproducible deployment.
 
 For a binary deployment, pass the address directly:
 
