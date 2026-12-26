@@ -10,6 +10,10 @@ on:
 jobs:
   deploy:
     runs-on: ubuntu-24.04
+    # actions-gh-pages pushes to gh-pages with GITHUB_TOKEN; the default
+    # token is read-only unless the job declares write access.
+    permissions:
+      contents: write
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}
     steps:
