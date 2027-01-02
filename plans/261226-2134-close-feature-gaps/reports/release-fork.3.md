@@ -1,6 +1,6 @@
 ---
 title: "Release report: v1.1.0-fork.3 pre-tag verification"
-status: awaiting-tag-approval
+status: published; production switch blocked on host DNS
 date: 2027-01-02
 host: "160.30.113.48 (AnVPS, Ubuntu 24.04, 2 vCPU, 3 GB RAM, 35 GB disk)"
 real-tree: "main @ 9045d63"
@@ -179,10 +179,70 @@ Registry digests are produced by CI on tag; these are local build ids.
 - S3 has no list/read, so it cannot be a transfer source or browsed.
 - The `core` race flake above.
 
+## Publication
+
+Pushed `main` and tagged `v1.1.0-fork.3` on `vibecoder11200/SaveAny-Bot`.
+
+- `Build Release` green in 12m13s; release `v1.1.0-fork.3` is not a draft and not
+  a prerelease, is the repository's `latest`, and carries 10 assets (linux
+  amd64/arm64, darwin amd64/arm64, windows amd64, each with an `.md5`).
+- `Build and Publish Docker Image` green in 6m8s; GHCR holds
+  `1.1.0-fork.3`, `1.1.0-fork.3-micro` and `1.1.0-fork.3-pico` (plus `1.1`,
+  `latest`, `latest-micro`, `latest-pico`, `sha-a31bf43*`).
+- `CI` and `Deploy Docs` on `main` green; the site published to `gh-pages`
+  (35 EN / 34 zh pages).
+
+Two defects were caught by the tag build and fixed before the release:
+
+1. `e2e/telegram/resume_test.go` still called `tfile.NewTGFileTask` without the
+   new `ownerID`, so `-tags=e2e` did not compile and both tag workflows failed at
+   the test job. Fixed in `a31bf43`; `go vet -tags=e2e ./e2e/...` and
+   `go test -count=1 -tags=e2e ./e2e/...` pass (26.6 s and 6.1 s). The tag was
+   moved onto the fixed commit because no release or image had been produced
+   from it.
+2. The docs phase had replaced the existing `Deploy Docs` workflow with a
+   coverage-only one, so the site stopped publishing. Restored in `94b7781` with
+   the coverage script ahead of the Hugo build and the workflow file added to its
+   push paths.
+
+## Production switch blocked: host DNS
+
+`GET /api/v1/system/update` on production answers `502 update_check_failed`:
+
+```
+dial tcp: lookup api.github.com on [fd7a:115c:a1e0::53]:53: server misbehaving
+```
+
+The cause is host-wide, not the release: `tailscale status` reports
+`Logged out.`, while `/etc/resolv.conf` (written by Tailscale on 2026-12-26) lists
+only the Tailscale resolvers `100.100.100.100` and `fd7a:115c:a1e0::53`. With the
+daemon logged out those servers do not answer, so the host resolves nothing —
+`getent hosts github.com`, `ghcr.io` and `api.github.com` all fail, and
+`docker pull` fails too (`registry-1.docker.io ... server misbehaving`). There is
+no `systemd-resolved` to fall back on.
+
+The running bot survives because the Telegram client uses hardcoded DC
+addresses; hostname egress (updater, yt-dlp, JS parsers, any storage or hook
+addressed by name) is broken until DNS returns. This predates the release.
+
+Consequences for the gate:
+
+- `docker compose pull` cannot fetch `1.1.0-fork.3`, so the documented switch is
+  blocked unless the image is shipped with `docker save | ssh | docker load`
+  (the host has 1.5 GB free, the image loads at 604 MB).
+- Switching while DNS is broken would start fork.3 into the same degraded
+  network, so the post-switch verification would fail on the updater and on any
+  hostname-based egress.
+
+Resolution options, in order of preference:
+
+1. Restore Tailscale (`tailscale login`) or point `/etc/resolv.conf` at a public
+   resolver. Both are host changes outside this session's authorization.
+2. Ship the image over SSH and switch, accepting that hostname egress stays
+   broken until DNS is fixed.
+
 ## Pending gates
 
-1. Tag approval: push `main`, tag `v1.1.0-fork.3`, watch `Build Release` and
-   `Build Docker` to green, confirm a non-prerelease `latest` and that
-   `/api/v1/system/update` sees it.
-2. Production approval: switch `saveany-bot-v1` to the published image, verify
-   with failing checks, record the final section here.
+1. Production approval (granted for the token decision, not yet for the switch):
+   switch `saveany-bot-v1` to `1.1.0-fork.3`, set `web.api_token`, verify with
+   failing checks, record the final section here — after DNS is restored.
