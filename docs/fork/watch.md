@@ -66,10 +66,17 @@ was down, through the exact same intake path as live events:
 
 - **First boot on a watch** records the newest message as the cursor and
   backfills NOTHING — history before the watch is never fetched.
-- Existing watches walk history ascending from the cursor, with a per-boot
-  cap of 500 messages (older leftovers are picked up on the next restart) and
-  a 10-minute per-watch budget. Nothing is enqueued twice: anything at or
-  below the current cursor is skipped.
+- Existing watches walk history ascending from the cursor, one page of 100
+  messages at a time, with a per-watch cap of 500 fetched messages, a
+  1-second pause between history requests and a 10-minute budget for the whole
+  run. Older leftovers are picked up on the next restart. Nothing is enqueued
+  twice: anything at or below the current cursor is skipped.
+- The boot run as a whole is capped too: 500 resolved files (enqueued or
+  dedup-skipped) and 30 minutes across every watch, so N watches cannot flood
+  the queue and the rate limiter at once. Watches that were not reached keep
+  their cursors and are the first ones served on the next boot — the start
+  index rotates per boot hour, so a head-of-list watch with a sustained backlog
+  cannot starve the rest.
 - The cursor advances only on durable enqueue (or on a live event merely
   being observed), so a crash mid-catch-up never loses or duplicates files.
 - Backfill pins the `rename` strategy: overwrite disables dedup, and the
@@ -77,6 +84,9 @@ was down, through the exact same intake path as live events:
 - A summary message (fetched / enqueued / albums / capped) is sent when
   something was fetched; quiet restarts are silent.
 
-The catch-up requires the userbot (it fetches history) and runs once per
-process start — it never re-runs when telegram settings are saved in the web
-console.
+The catch-up requires the userbot to be enabled (it fetches history), waits
+for a connected client before it starts, and runs exactly once per process
+start — it never re-runs when telegram settings are saved in the web console,
+because it lives outside the settings-apply path. A budget abort is always
+safe: the cursor only advances on a durable enqueue, so the remainder simply
+re-fetches.

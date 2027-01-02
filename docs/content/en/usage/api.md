@@ -1,710 +1,296 @@
 ---
 title: "HTTP API"
-weight: 20
+weight: 30
 ---
 
 # HTTP API
 
-SaveAny-Bot provides an HTTP API that allows you to programmatically create download/transfer tasks, query task status, cancel tasks, and more — without going through Telegram.
-
-## Enabling the API
-
-The API shares the web console listener and port; there is nothing separate to enable. The web console listens on `127.0.0.1:28080` by default. Set an access token under **Settings → Web**:
-
-- `Access token`: used for direct Web UI access through `/?token=...` and with `Authorization: Bearer <token>` for the API.
-- `Web listen address`: shared by the console and API; use `0.0.0.0:28080` when it must be reachable from other hosts.
-
-All endpoints live under `/api/v1`.
+Everything the web console does goes through this JSON API, so anything the
+console can do can be scripted. Requests and responses are JSON; the only
+non-JSON response is the redirect that `GET /api/v1/auth/token` issues after it
+opens a session. The API lives under `/api/v1` on the same listener as the
+console.
 
 ## Authentication
 
-Set an access token under **Settings → Web**, then send it in the request header:
+Two credentials are accepted:
 
-```
-Authorization: Bearer <your-token>
-```
+- **Bearer token.** Send `Authorization: Bearer <token>`. The token is
+  `web.api_token` when it is set, otherwise the random token printed at boot and
+  shown in **Settings → Web**.
+- **Session cookie.** `POST /api/v1/auth/login` with the password sets an
+  `HttpOnly` session cookie. Every write from a cookie session must repeat the
+  CSRF token from `GET /api/v1/auth/me` in the `X-CSRF-Token` header; a missing
+  or wrong value answers `403 csrf_failed`. Bearer requests need no CSRF header.
 
-If no access token is configured, a random token is generated on every start and printed in the log as part of the direct Web UI URL. That value also works as a Bearer token for the current process.
+`GET /health`, `GET /api/v1/auth/token` and `POST /api/v1/auth/login` are the
+only public routes. Everything else answers `401 unauthorized` without a
+credential.
 
-You can also use the web console login cookie. Non-GET requests made with a cookie also require the `X-CSRF-Token` header.
+The destructive storage routes (`DELETE …/files` and `POST …/files/{copy,move}`)
+additionally require an **explicitly configured** `web.api_token`: with only the
+process token they answer `403 not_configured`. Every accepted call is
+audit-logged with the credential kind, the storage, the paths and the outcome.
 
-Authentication failures return `401`:
-
-```json
-{ "error": "unauthorized", "message": "authentication required" }
-```
-
-## Error Response Format
-
-All errors use a consistent JSON format:
-
-```json
-{
-  "error":   "error_code",
-  "message": "human readable description"
-}
+```bash
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/v1/tasks
 ```
 
-Common error codes:
+```bash
+# Password login: keep the cookie, then reuse its CSRF token on writes.
+curl -c cookies.txt -X POST http://localhost:8080/api/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"password":"..."}'
+curl -b cookies.txt http://localhost:8080/api/v1/auth/me
+```
 
-| Error Code | HTTP Status | Meaning |
+## Errors
+
+Failures answer `{"error": "<code>", "message": "<detail>"}` with the status in
+the table below. Validation failures may add `fields` for per-field messages.
+
+| Code | Status | Meaning |
 |---|---|---|
-| `unauthorized` | 401 | Authentication failed |
-| `invalid_request` | 400 | Malformed request body or parameters |
-| `task_creation_failed` | 400 | Failed to create task |
-| `task_not_found` | 404 | Task ID does not exist |
-| `cancel_failed` | 500 | Failed to cancel task |
-| `internal_error` | 500 | Internal server error |
-
----
+| `already_latest` | 409 | the release being applied is already the running one |
+| `bot_restart_failed` | 409 | the bot could not be restarted |
+| `bot_start_failed` | 400 | the bot could not start |
+| `bot_stop_failed` | 409 | the bot could not be stopped |
+| `cancel_failed` | 500 | the task could not be cancelled |
+| `client_unavailable` | 503 | the needed Telegram client is not running |
+| `csrf_failed` | 403 | a cookie session sent a write without the CSRF header |
+| `dir_exists` | 409 | the directory is already registered for that user and storage |
+| `file_not_found` | 404 | the storage path does not exist |
+| `incomplete_upload` | 400 | the upload was not completed before the task was created |
+| `install_failed` | 400 | the parser plugin could not be installed |
+| `insufficient_storage` | 507 | the destination has no room for the upload |
+| `internal_error` | 500 | an unexpected failure; the message carries the detail |
+| `invalid_credentials` | 401 | the password is wrong |
+| `invalid_path` | 400 | the path is empty, a directory, or escapes the storage base |
+| `invalid_request` | 400 | the body, id or parameter could not be parsed |
+| `invalid_token` | 401 | the access token is wrong |
+| `invalid_upload_limit` | 500 | the configured upload limit could not be parsed |
+| `major_upgrade_required` | 409 | the update needs a manual major upgrade |
+| `metadata_extraction_failed` | 400 | the supplied media metadata could not be normalized |
+| `metadata_not_found` | 404 | the task has no stored media metadata |
+| `missing_bot_token` | 400 | no bot token is configured |
+| `no_release` | 404 | no release matches the update request |
+| `not_configured` | 403 | the operation needs an explicit web.api_token |
+| `not_found` | 404 | no route matches the request |
+| `not_supported` | 501 | the backend cannot perform the operation on this path |
+| `not_updatable` | 409 | the running build cannot update itself (development build or missing permission) |
+| `nothing_to_retry` | 409 | the task has no failed item to retry |
+| `parser_disabled` | 409 | the parser plugin is disabled |
+| `password_change_failed` | 400 | the password change was rejected |
+| `path_forbidden` | 403 | the path is outside the browsable area |
+| `path_not_found` | 404 | the filesystem path does not exist |
+| `path_unavailable` | 400 | the requested path is not usable by the parser |
+| `read_failed` | 500 | the upload could not be read |
+| `retry_failed` | 500 | the retry could not be enqueued |
+| `retry_unsupported` | 400 | the task type or state cannot be retried |
+| `session_cleanup_failed` | 500 | expired sessions could not be removed |
+| `settings_update_failed` | 400 | a settings value was rejected by validation |
+| `snapshot_failed` | 500 | the pre-migration database snapshot could not be written |
+| `source_unavailable` | 409 | the transfer or resend source is not available |
+| `storage_create_failed` | 400 | the storage configuration is invalid |
+| `storage_delete_failed` | 400 | the storage could not be deleted |
+| `storage_exists` | 409 | a storage with that name already exists |
+| `storage_in_use` | 409 | the storage is referenced by a rule, watch or directory |
+| `storage_missing` | 409 | the referenced storage does not exist |
+| `storage_not_found` | 404 | no loaded storage has that id |
+| `storage_operation_failed` | 502 | the backend rejected the file operation |
+| `storage_update_failed` | 400 | the storage update is invalid |
+| `sync_failed` | 409 | the peer sync could not run |
+| `target_exists` | 409 | the copy or move target already exists and overwrite was not requested |
+| `task_active` | 409 | the task is still queued or running |
+| `task_creation_failed` | 400 | the task parameters were rejected |
+| `task_not_active` | 409 | the task is not queued or running |
+| `task_not_found` | 404 | no task has that id |
+| `tasks_running` | 409 | tasks are running, so the process cannot restart yet |
+| `too_many_attempts` | 429 | the login limiter refuses more attempts |
+| `unauthorized` | 401 | no valid token and no session cookie |
+| `update_check_failed` | 502 | the release feed could not be read |
+| `update_failed` | 500 | the update could not be applied |
+| `upload_failed` | 500 | the upload could not be stored |
+| `upload_timeout` | 408 | the upload took longer than the limit |
+| `upload_too_large` | 413 | the upload exceeds the configured limit |
+| `user_exists` | 409 | the user already exists |
+| `user_not_found` | 404 | no user has that id |
+| `userbot_login_failed` | 409 | the userbot login step failed |
+| `userbot_logout_failed` | 500 | the userbot could not log out |
+| `validation_failed` | 400 | a request field was rejected; `fields` names it |
+| `watch_exists` | 409 | the chat is already watched by that user |
+| `watch_not_found` | 404 | no watch matches that user and chat |
+| `worker_create_failed` | 409 | the worker could not be created |
+| `worker_disabled` | 400 | the worker is disabled |
+| `worker_not_found` | 404 | no worker has that id |
+| `worker_session_cleanup_failed` | 500 | the worker session files could not be removed |
+| `worker_start_failed` | 500 | the worker could not start |
+| `worker_update_failed` | 409 | the worker update is invalid or conflicts with its state |
 
 ## Endpoints
 
-### GET /health — Health Check
+Every route below requires authentication except the three public ones listed
+above. `{id}`, `{storage_id}`, `{dirID}`, `{ruleID}`, `{chatID}` and `{flow}` are
+path parameters; task ids are path parameters too. Bodies are JSON.
 
-No authentication required.
+### Request notes
 
-**Response `200 OK`:**
+- `POST /api/v1/tasks` takes `{"type": "<task type>", "storage_id": 1, ...}`;
+  `GET /api/v1/task-types` lists the per-type parameters and which are required.
+  `path`, `dir_id` and `conflict_strategy` are shared by every type.
+- `GET /api/v1/tasks` accepts `status`, `type`, `limit`, `offset` and
+  `owner_user_id`. `owner_user_id` is a view filter: omit it for every owner,
+  pass `0` for ownerless rows. It is not an authorization boundary — cancel,
+  retry and delete stay admin-wide.
+- `POST /api/v1/uploads` streams a file and creates an upload task from it; the
+  body is the file, and the storage selection travels in the query or headers
+  the console sends.
+- `PUT /api/v1/settings/{group}` takes the group's keys; secrets that come back
+  masked (`__MASKED__`) must be omitted to keep the stored value.
+- Worker and userbot login routes act on Telegram clients, not on stored data:
+  they fail with `client_unavailable` when the client is not running.
 
-```json
-{ "status": "ok", "version": "1.0.0" }
-```
-
----
-
-### GET /api/v1/storages — List Storages
-
-Returns all currently loaded storage backends.
-
-**Response `200 OK`:**
-
-```json
-{
-  "storages": [
-    {
-      "storage_id": 1,
-      "name": "local",
-      "type": "local",
-      "enable": true,
-      "config": { "base_path": "/app/downloads" },
-      "config_version": 1
-    }
-  ]
-}
-```
-
----
-
-### Storage files
-
-These routes browse and change the files a storage holds. They are the only
-destructive storage surface, and they refuse to run unless `web.api_token` is
-configured: answering `403 not_configured` rather than falling back to the
-process token keeps a stray call from being indistinguishable from an operator
-action. Every accepted call is audit-logged with the credential kind, the
-storage, the paths and the outcome.
-
-`capabilities` is derived from the live backend, not from a static list, so a
-storage that failed to initialize is absent from the listing entirely and each
-row carries only the actions it supports.
-
-| Route | Purpose |
-|---|---|
-| `GET /api/v1/storages/{id}/files?path=&limit=&offset=` | List a directory; `total` supports paging |
-| `GET /api/v1/storages/{id}/files/stat?path=` | Describe one path |
-| `DELETE /api/v1/storages/{id}/files?path=` | Remove one file |
-| `POST /api/v1/storages/{id}/files/copy` | Copy `source_path` to `target_path` |
-| `POST /api/v1/storages/{id}/files/move` | Move `source_path` to `target_path` |
-
-Copy and move take `{"source_path": "...", "target_path": "...", "overwrite": false}`.
-They never invent a name: an occupied target answers `409 target_exists` unless
-`overwrite` asks for the replacement. Errors map as `400 invalid_path`
-(directories, escaping paths), `404 file_not_found`, `409 target_exists`,
-`501 not_supported` (a backend without the operation, or a Telegram ledger row
-whose message id was never recorded) and `502 storage_operation_failed`.
-
-```json
-{
-  "storage_id": 1,
-  "storage_name": "local",
-  "path": "downloads",
-  "entries": [
-    {
-      "name": "report.pdf",
-      "path": "downloads/report.pdf",
-      "size": 4096,
-      "is_dir": false,
-      "mod_time": "2027-01-02T10:00:00Z",
-      "can_delete": true,
-      "can_copy": true,
-      "can_move": true
-    }
-  ],
-  "total": 1,
-  "limit": 100,
-  "offset": 0,
-  "capabilities": {
-    "stat": true,
-    "delete": true,
-    "copy": true,
-    "move": true,
-    "recursive_delete": false,
-    "list": true,
-    "read": true
-  }
-}
-```
-
----
-
-### GET /api/v1/meta — API and Capability Metadata
-
-Returns the frozen v1 capability vocabulary and the database schema version the
-running build expects (currently `5`: fork dedup/watch, then upstream's
-`merge_forward` renumbered, then task ownership, then the Telegram ledger and
-move intents).
-
-```json
-{
-  "api_version": "v1",
-  "version": "1.0.0",
-  "schema_version": 5,
-  "chat_id_format": "bot_api",
-  "task_types": ["tgfiles", "tphpics", "parseditem", "directlinks", "aria2", "ytdlp", "transfer", "upload"],
-  "task_statuses": ["queued", "running", "completed", "partial", "failed", "cancelled"],
-  "task_item_statuses": ["completed", "failed", "skipped", "cancelled"],
-  "storage_types": ["local", "webdav", "alist", "telegram", "s3", "rclone"],
-  "rule_types": ["FILENAME-REGEX", "MESSAGE-REGEX", "IS-ALBUM"],
-  "filename_strategies": ["default", "message", "template"],
-  "conflict_strategies": ["rename", "ask", "overwrite", "skip"]
-}
-```
-
-Chat IDs use the Bot API form: positive IDs for users, negative IDs for basic groups, and `-100...` IDs for supergroups and channels.
-
----
-
-### GET /api/v1/task-types — List Supported Task Types
-
-**Response `200 OK`:**
-
-```json
-{
-  "types": [
-    { "type": "directlinks", "label": "directlinks" },
-    { "type": "tgfiles", "label": "tgfiles" }
-  ]
-}
-```
-
-The `upload` type is created through `POST /api/v1/uploads`, not `POST /api/v1/tasks`.
-
----
-
-### GET /api/v1/media-metadata — Media Metadata Lookup
-
-Inspect a Telegram message link, direct media URL, or other yt-dlp-supported media URL and return available metadata without downloading the full file.
-
-Request:
+### Example: create a direct-links task
 
 ```bash
-curl -X GET "http://127.0.0.1:28080/api/v1/media-metadata?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3Dxxx" \
-  -H "Authorization: Bearer YOUR_TOKEN"
+curl -X POST http://localhost:8080/api/v1/tasks \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"type":"directlinks","storage_id":1,"path":"downloads","urls":["https://example.com/file.zip"]}'
 ```
-
-Response:
 
 ```json
 {
-  "url": "https://www.youtube.com/watch?v=xxx",
-  "title": "Example title",
-  "thumbnail": "https://example.com/thumb.jpg",
-  "uploader": "Example uploader",
-  "duration_seconds": 213.0
-}
-```
-
-Returns `400 invalid_request` when `url` is missing, or `400 metadata_extraction_failed` when Telegram, direct probing, and yt-dlp all fail to inspect the media URL.
-
----
-
-### POST /api/v1/tasks — Create Task
-
-**Request headers:**
-
-```
-Content-Type: application/json
-Authorization: Bearer <token>
-```
-
-**Request body:**
-
-```json
-{
-  "type":    "<task_type>",
-  "storage_id": 1,
-  "path":    "<subpath>",
-  "webhook": "<callback_url>",
-  "params":  { }
-}
-```
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `type` | string | Yes | Task type — see below |
-| `storage_id` | uint | Yes | Target storage ID |
-| `path` | string | No | Subdirectory path within the storage |
-| `webhook` | string | No | Callback URL invoked when the task reaches a terminal state |
-| `params` | object | Yes | Type-specific parameters — see below |
-
-**Response `201 Created`:**
-
-```json
-{
-  "task_id":      "abc123xyz",
-  "type":         "directlinks",
-  "status":       "queued",
-  "storage_id":   1,
-  "storage_name": "local",
-  "created_at": "2026-03-11T10:00:00Z"
-}
-```
-
-#### Task Types and params
-
-##### directlinks — Direct URL Download
-
-Download one or more files from direct HTTP/HTTPS URLs.
-
-```json
-{
-  "type":    "directlinks",
-  "storage_id": 1,
-  "path":    "downloads",
-  "params": {
-    "urls": [
-      "https://example.com/file.zip",
-      "https://example.com/other.zip"
-    ]
-  }
-}
-```
-
-| params field | Type | Required | Description |
-|---|---|---|---|
-| `urls` | []string | Yes | List of download URLs, at least 1 |
-
-##### ytdlp — yt-dlp Media Download
-
-{{< hint warning >}}
-Requires yt-dlp to be installed on the system.
-{{< /hint >}}
-
-Download videos or audio via yt-dlp, supporting YouTube, Bilibili, and 1000+ other sites.
-
-```json
-{
-  "type":    "ytdlp",
-  "storage_id": 1,
-  "path":    "videos",
-  "params": {
-    "urls":  ["https://www.youtube.com/watch?v=xxx"],
-    "flags": ["--extract-audio", "--audio-format", "mp3"]
-  }
-}
-```
-
-| params field | Type | Required | Description |
-|---|---|---|---|
-| `urls` | []string | Yes | List of media URLs, at least 1 |
-| `flags` | []string | No | Extra yt-dlp command-line flags; `-o/--output` only contributes its file name template (the download directory is managed by the bot) |
-
-##### aria2 — Aria2 Download
-
-{{< hint warning >}}
-Requires Aria2 to be enabled and configured (RPC) under **Settings → Aria2**.
-{{< /hint >}}
-
-Download files via the Aria2 download manager, supporting HTTP/HTTPS, FTP, BitTorrent (magnet links, torrent files), and more.
-
-```json
-{
-  "type":    "aria2",
-  "storage_id": 1,
-  "path":    "downloads",
-  "params": {
-    "urls":    ["magnet:?xt=urn:btih:..."],
-    "options": { "split": "4" }
-  }
-}
-```
-
-| params field | Type | Required | Description |
-|---|---|---|---|
-| `urls` | []string | Yes | List of download URIs, at least 1 |
-| `options` | map[string]string | No | Aria2 download options |
-
-##### parseditem — Parser Plugin Download
-
-Hand a URL off to a registered JS plugin or built-in parser for processing and downloading.
-
-```json
-{
-  "type":    "parseditem",
-  "storage_id": 1,
-  "path":    "parsed",
-  "params": {
-    "url": "https://some-site.com/page"
-  }
-}
-```
-
-| params field | Type | Required | Description |
-|---|---|---|---|
-| `url` | string | Yes | The URL to parse |
-
-Returns `400 task_creation_failed` if no parser is able to handle the URL.
-
-##### tgfiles — Telegram Message File Download
-
-Download files from Telegram messages via message links. Supported link formats:
-
-- `https://t.me/username/123` — public channel or group
-- `https://t.me/c/123456789/123` — private channel by numeric ID
-- `https://t.me/c/123456789/111/456` — topic message (thread ID / message ID)
-- `https://t.me/username/111/456` — topic under a username-based chat
-
-If the message is part of a media group (album), all files in the group are downloaded by default. Append `?single` to the link to force downloading only the single specified message.
-
-```json
-{
-  "type":    "tgfiles",
-  "storage_id": 1,
-  "path":    "telegram",
-  "params": {
-    "message_links": [
-      "https://t.me/username/123",
-      "https://t.me/c/1234567890/456"
-    ]
-  }
-}
-```
-
-| params field | Type | Required | Description |
-|---|---|---|---|
-| `message_links` | []string | No | List of Telegram message links; required unless `chat_id` and `message_range` are used |
-| `chat_id` | string | No | Bot API chat ID or username used with `message_range` |
-| `message_range` | string | No | Inclusive message range, for example `100-120` |
-| `filter` | string | No | Optional regular expression matching message text or file names |
-
-##### tphpics — Telegraph Article Images
-
-Download all images from a Telegra.ph article.
-
-Supported URL prefixes: `https://telegra.ph/`, `http://telegra.ph/`, `https://telegraph.co/`, `http://telegraph.co/`
-
-```json
-{
-  "type":    "tphpics",
-  "storage_id": 1,
-  "path":    "telegraph",
-  "params": {
-    "telegraph_url": "https://telegra.ph/Some-Article-01-01"
-  }
-}
-```
-
-| params field | Type | Required | Description |
-|---|---|---|---|
-| `telegraph_url` | string | Yes | URL of the Telegra.ph article |
-
-##### transfer — Storage-to-Storage Transfer
-
-Transfer files directly between two storage backends without going through Telegram. The source storage must support both listing and reading.
-
-{{< hint info >}}
-For `transfer` tasks, the top-level `storage_id` field is still required for validation, but the actual storages used are determined by `source_storage_id` and `target_storage_id` inside `params`.
-{{< /hint >}}
-
-```json
-{
-  "type":    "transfer",
-  "storage_id": 1,
-  "params": {
-    "source_storage_id": 2,
-    "source_path":       "backups/",
-    "target_storage_id": 1,
-    "target_path":       "restored/"
-  }
-}
-```
-
-| params field | Type | Required | Description |
-|---|---|---|---|
-| `source_storage_id` | uint | Yes | Source storage ID |
-| `source_path` | string | Yes | Path within the source storage; must contain at least one file |
-| `target_storage_id` | uint | Yes | Target storage ID |
-| `target_path` | string | Yes | Destination path within the target storage |
-
----
-
-### POST /api/v1/uploads — Upload a Local File
-
-Uploads raw file bytes to the server, creates an `upload` task, and then writes the staged file to any configured storage backend asynchronously. Telegram, local, WebDAV, Alist, S3, and rclone targets use the same endpoint.
-
-**Request headers:**
-
-```
-Content-Type: application/octet-stream
-Authorization: Bearer <token>
-```
-
-The optional `X-Webhook-URL` header sets the completion or failure callback.
-
-**Query parameters:**
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `storage_id` | uint | Yes | Target storage ID |
-| `filename` | string | Yes | Destination file name; reduced to one safe path component |
-| `path` | string | No | Destination directory within the storage |
-| `overwrite` | bool | No | Overwrite an existing file; defaults to `false` |
-
-The request body is the file itself, not base64 or JSON:
-
-```bash
-curl -X POST "http://127.0.0.1:28080/api/v1/uploads?storage_id=1&path=uploads&filename=movie.mkv" \
-  -H "Authorization: Bearer YOUR_TOKEN" \
-  -H "Content-Type: application/octet-stream" \
-  --data-binary @movie.mkv
-```
-
-Cookie-authenticated console requests must also send `X-CSRF-Token`.
-
-**Response `201 Created`:**
-
-```json
-{
-  "task_id": "abc123xyz",
-  "type": "upload",
+  "task_id": "c8f0...",
   "status": "queued",
-  "storage_id": 1,
-  "storage_name": "local",
-  "created_at": "2026-11-26T10:00:00Z"
+  "type": "directlinks"
 }
 ```
 
-The task is created only after the full file is staged on the server. Exceeding `web.max_upload_size_mb` returns `413 upload_too_large`; insufficient staging disk space returns `507 insufficient_storage`. The server aborts reads that stall for 30 seconds (`408 upload_timeout`). An interrupted request must be retried from the beginning.
+### Example: change the owner chat
 
-The completed task reports the final destination when the backend renames the file to avoid a conflict. If Telegram skips a file because of `skip_large`, the task fails instead of reporting completion.
-
----
-
-### GET /api/v1/tasks — List All Tasks
-
-Returns tasks newest first (by creation time). Task records and their creation parameters are persisted in SQLite; queued and interrupted tasks are resumed after a restart. Terminal records remain until deleted through the API.
-
-**Query parameters:** `status`, `type`, `limit`, `offset`, and `owner_user_id`. `owner_user_id` matches the requester's internal user id; omit it to list every owner, pass `0` to list only ownerless tasks (created through this API or by a version that did not record owners). It is a view filter, not an authorization boundary: cancel, retry, and delete stay admin-wide. Each task carries its `owner_user_id` in the response.
-
-**Response `200 OK`:**
-
-```json
-{
-  "tasks": [
-    {
-      "task_id":    "abc123xyz",
-      "type":       "directlinks",
-      "status":     "running",
-      "title":      "file.zip",
-      "owner_user_id": 1,
-      "storage_id":   1,
-      "storage_name": "local",
-      "path":       "downloads",
-      "error":      "",
-      "created_at": "2026-03-11T10:00:00Z",
-      "updated_at": "2026-03-11T10:00:05Z",
-      "progress": {
-        "total_bytes":      10485760,
-        "downloaded_bytes": 5242880,
-        "total_files":      3,
-        "downloaded_files": 1,
-        "percent":          50.0,
-        "speed_mbps":       12.5
-      }
-    }
-  ],
-  "total": 1
-}
+```bash
+curl -X PUT http://localhost:8080/api/v1/settings/web \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"owner_chat_id": 123456789}'
 ```
 
-The `progress` field is included when either `total_bytes` or `total_files` is greater than 0; individual fields within it are omitted when zero. `percent` is computed from bytes when the byte total is known, and falls back to the file count otherwise. `speed_mbps` is the average since the task started running, not an instantaneous rate. The `error` field is only included when non-empty.
+The value must be an enabled whitelisted user, and `0` clears it. Without an
+explicit owner the bot falls back to the value an earlier boot captured, then to
+the first whitelisted user by `users.id`.
 
----
+### Example: check for an update
 
-### GET /api/v1/tasks/{task_id} — Get Task
-
-**Path parameter:** `task_id` — the ID returned when the task was created.
-
-**Response `200 OK`:** Same structure as a single task object from the list above.
-
-**Error responses:**
-- `400 invalid_request` — no task ID in path
-- `404 task_not_found` — task does not exist
-
-Task objects include `metadata_available` when at least one item has stored message metadata.
-
----
-
-### GET /api/v1/tasks/{task_id}/metadata — Get Message Metadata
-
-Returns the normalized Telegram message metadata recorded for every saved file in a Telegram file task. Enable **Settings → Message metadata** before creating the task. Metadata is always stored in the local database. The optional **Write sidecar JSON** setting also writes `<actual-file-path>.meta.json` beside the saved file; Telegram storage skips sidecars.
-
-**Path parameter:** `task_id` — the task whose metadata should be returned.
-
-**Response `200 OK`:**
-
-```json
-{
-  "task_id": "abc123xyz",
-  "items": [
-    {
-      "index": 1,
-      "name": "saved-video.mp4",
-      "path": "downloads/saved-video.mp4",
-      "metadata": {
-        "version": 1,
-        "message": {
-          "id": 123,
-          "chat": { "id": -1001234567890, "title": "Channel" },
-          "sender": { "id": 123456789, "name": "Alice" },
-          "text": "caption",
-          "grouped_id": 999
-        },
-        "file": {
-          "name": "saved-video.mp4",
-          "media_type": "document",
-          "mime_type": "video/mp4",
-          "size": 12345678,
-          "width": 1920,
-          "height": 1080,
-          "duration": 123.4
-        }
-      }
-    }
-  ]
-}
+```bash
+curl -f -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/v1/system/update | jq .
 ```
 
-Message text is omitted when **Store message text** is disabled. Access hashes, tokens, and raw Telegram objects are never stored.
+`GET` reports the available release; `POST` applies it. `POST` writes the
+pre-migration database snapshot first and answers `snapshot_failed` instead of
+updating when that snapshot cannot be verified.
 
-**Error responses:**
-- `400 invalid_request` — no task ID in path
-- `404 task_not_found` — task does not exist
-- `404 metadata_not_found` — the task has no recorded metadata
 
----
+## Endpoint reference
 
-### POST /api/v1/tasks/{task_id}/retry — Retry Failed Files
+### Authentication
 
-Creates a new task from the failed files of a terminal task. The bot fetches the original messages again, which also refreshes their file references. Supported for Telegram file tasks (`tgfiles`).
+| Method | Path | Purpose |
+|---|---|---|
+| `POST` | `/api/v1/auth/login` | Exchange the password for a session cookie |
+| `GET` | `/api/v1/auth/token` | Open a session from the access token in the query |
+| `POST` | `/api/v1/auth/logout` | Drop the current session |
+| `GET` | `/api/v1/auth/me` | Report the signed-in session |
+| `POST` | `/api/v1/auth/password` | Change the console password |
+| `GET` | `/health` | Liveness probe with the version (public) |
 
-**Path parameter:** `task_id` — the task to retry.
+### Meta, onboarding and settings
 
-**Response `202 Accepted`:**
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/v1/meta` | Capability vocabulary and schema version |
+| `GET` | `/api/v1/onboarding` | Whether first-run setup is complete |
+| `GET` | `/api/v1/settings` | Read every settings group, secrets masked |
+| `PUT` | `/api/v1/settings/{group}` | Update one settings group |
 
-```json
-{ "task_id": "d4f7u1crvimcs4n4j8e1", "status": "queued", "file_count": 2 }
-```
+### Storages
 
-**Error responses:**
-- `409 task_active` — the task is still queued or running
-- `409 nothing_to_retry` — the task has no failed or unfinished files
-- `409 storage_missing` / `409 source_unavailable`
-- `400 retry_unsupported` — the task type cannot be retried
-- `503 client_unavailable` — no Telegram client is running
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/v1/storages` | List loaded storages |
+| `POST` | `/api/v1/storages` | Create a storage |
+| `PUT` | `/api/v1/storages/{storage_id}` | Update a storage |
+| `DELETE` | `/api/v1/storages/{storage_id}` | Delete a storage |
+| `POST` | `/api/v1/storages/{storage_id}/test` | Test a storage connection |
+| `GET` | `/api/v1/storages/{storage_id}/files` | List a directory with capabilities |
+| `GET` | `/api/v1/storages/{storage_id}/files/stat` | Describe one path |
+| `DELETE` | `/api/v1/storages/{storage_id}/files` | Delete one file (explicit token) |
+| `POST` | `/api/v1/storages/{storage_id}/files/copy` | Copy one file (explicit token) |
+| `POST` | `/api/v1/storages/{storage_id}/files/move` | Move one file (explicit token) |
 
-Task responses include per-file outcomes: list responses carry the total in `failed_count` plus up to five failed items per task in `failed_items`, and the single-task response carries every recorded file in `items`.
+### Users, directories, rules and watches
 
----
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/v1/users` | List users |
+| `POST` | `/api/v1/users` | Create a user |
+| `PUT` | `/api/v1/users/{id}` | Update a user |
+| `DELETE` | `/api/v1/users/{id}` | Delete a user |
+| `GET` | `/api/v1/users/{id}/dirs` | List the user's storage directories |
+| `POST` | `/api/v1/users/{id}/dirs` | Add a directory for the user |
+| `DELETE` | `/api/v1/users/{id}/dirs/{dirID}` | Remove a directory |
+| `GET` | `/api/v1/users/{id}/rules` | List the user's rules |
+| `POST` | `/api/v1/users/{id}/rules` | Create a rule |
+| `POST` | `/api/v1/users/{id}/rules/presets` | Import rule presets |
+| `DELETE` | `/api/v1/users/{id}/rules/{ruleID}` | Delete a rule |
+| `GET` | `/api/v1/users/{id}/watches` | List the user's watched chats |
+| `POST` | `/api/v1/users/{id}/watches` | Watch a chat for the user |
+| `DELETE` | `/api/v1/users/{id}/watches/{chatID}` | Stop watching a chat |
 
-### POST /api/v1/tasks/{task_id}/cancel — Cancel Task
+### Telegram clients
 
-Cancels a queued or running task.
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/v1/telegram/status` | Bot, userbot and worker state |
+| `POST` | `/api/v1/telegram/bot/start` | Start the bot |
+| `POST` | `/api/v1/telegram/bot/stop` | Stop the bot |
+| `POST` | `/api/v1/telegram/bot/restart` | Restart the bot |
+| `POST` | `/api/v1/telegram/userbot/login` | Begin a userbot login |
+| `POST` | `/api/v1/telegram/userbot/login/{flow}/code` | Submit the login code |
+| `POST` | `/api/v1/telegram/userbot/login/{flow}/password` | Submit the two-step password |
+| `DELETE` | `/api/v1/telegram/userbot/login/{flow}` | Cancel a login |
+| `POST` | `/api/v1/telegram/userbot/logout` | Sign the userbot out |
+| `POST` | `/api/v1/telegram/userbot/sync-peers` | Refresh the userbot peer cache |
+| `GET` | `/api/v1/telegram/workers` | List bot workers |
+| `POST` | `/api/v1/telegram/workers` | Create a worker |
+| `PUT` | `/api/v1/telegram/workers/{id}` | Update a worker |
+| `DELETE` | `/api/v1/telegram/workers/{id}` | Delete a worker |
+| `POST` | `/api/v1/telegram/workers/{id}/start` | Start a worker |
+| `POST` | `/api/v1/telegram/workers/{id}/stop` | Stop a worker |
+| `POST` | `/api/v1/telegram/workers/{id}/test` | Probe a worker |
 
-**Path parameter:** `task_id` — the task to cancel.
+### Tasks and uploads
 
-**Response `202 Accepted`:**
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/v1/tasks` | List task records with filters |
+| `POST` | `/api/v1/tasks` | Create a task |
+| `GET` | `/api/v1/tasks/{id}` | Read one task |
+| `GET` | `/api/v1/tasks/{id}/metadata` | Read a task's Telegram metadata |
+| `POST` | `/api/v1/tasks/{id}/cancel` | Cancel a queued or running task |
+| `POST` | `/api/v1/tasks/{id}/retry` | Retry a failed task |
+| `DELETE` | `/api/v1/tasks/{id}` | Delete a finished task record |
+| `POST` | `/api/v1/uploads` | Upload a file as a task |
+| `GET` | `/api/v1/task-types` | List task types and their parameters |
+| `GET` | `/api/v1/media-metadata` | Normalize Telegram media metadata |
 
-```json
-{ "task_id": "abc123xyz", "status": "cancelled" }
-```
+### Parsers, filesystem and system
 
-**Error responses:**
-- `409 task_not_active` — the task is already terminal
-- `404 task_not_found` — task does not exist
-- `500 cancel_failed` — cancellation failed
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/v1/parsers` | List installed parser plugins |
+| `POST` | `/api/v1/parsers` | Install a parser plugin |
+| `GET` | `/api/v1/filesystem` | Browse the server filesystem |
+| `GET` | `/api/v1/system/info` | Version, runtime and paths |
+| `POST` | `/api/v1/system/restart` | Restart the process |
+| `GET` | `/api/v1/system/update` | Check for a release |
+| `POST` | `/api/v1/system/update` | Apply an update |
 
----
-
-### DELETE /api/v1/tasks/{task_id} — Delete Task
-
-Deletes a terminal task and its recorded items. Use `POST /api/v1/tasks/{task_id}/cancel` to cancel a queued or running task.
-
-**Path parameter:** `task_id`
-
-**Response `204 No Content`:**
-- `409 task_active` — cancel the task before deleting it
-- `404 task_not_found` — task does not exist
-
----
-
-## Task Statuses
-
-| Status | Meaning |
-|---|---|
-| `queued` | Task is queued and waiting to run |
-| `running` | Task is currently executing |
-| `completed` | Task finished successfully |
-| `partial` | Task finished, but one or more files failed |
-| `failed` | Task encountered an error |
-| `cancelled` | Task was cancelled through the cancel endpoint |
-
-Queued tasks and tasks interrupted while running keep their creation parameters and are re-enqueued after a restart. Telegram downloads resume from the partial cache; files whose upload already completed are skipped.
-
----
-
-## Webhook Callbacks
-
-When a `webhook` URL is provided in the create request, SaveAny-Bot sends a `POST` request to that URL once the task reaches `completed`, `partial`, or `failed`.
-
-{{< hint info >}}
-Cancelled tasks do **not** trigger a webhook — cancellation is already known to whoever requested it. Each task fires at most one callback.
-{{< /hint >}}
-
-The callback is sent asynchronously, so the task is not delayed by a slow or unreachable endpoint.
-
-**Callback request headers:**
-
-```
-Content-Type: application/json
-User-Agent: SaveAny-Bot/1.0
-```
-
-**Callback request body:**
-
-```json
-{
-  "task_id":      "abc123xyz",
-  "type":         "directlinks",
-  "status":       "completed",
-  "storage_id":   1,
-  "storage_name": "local",
-  "path":         "downloads",
-  "completed_at": "2026-03-11T10:01:00Z",
-  "error":        ""
-}
-```
-
-`completed_at` is only present when status is `completed`, `partial`, or `failed`. `error` is only present when non-empty.
-
-**Retry policy:** Up to 3 attempts. A non-2xx response or a transport error triggers a retry after 100ms, then 400ms. Each request has a 30-second timeout.

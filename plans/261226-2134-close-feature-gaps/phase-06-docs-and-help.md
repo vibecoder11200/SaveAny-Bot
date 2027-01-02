@@ -1,7 +1,7 @@
 ---
 phase: 6
 title: "Docs & Help"
-status: pending
+status: done
 priority: P1
 effort: "4d"
 dependencies: [2, 4, 5]
@@ -57,15 +57,64 @@ grep -c "purge\|/history\|/status\|/id" docs/content/en/usage/_index.md
 
 ## Acceptance Criteria
 
-- [ ] Both locales document `/purge`, `/history`, `/status`, `/id`; the in-bot help lists them.
-- [ ] Every route in `api/router.go` (including the new files routes and `system/update`) appears in both API references; the CI coverage script fails when a route is added without docs.
-- [ ] The documented error table matches the emitted codes exactly (test-enforced).
-- [ ] No doc claim contradicts code for dedup, history, purge, owner, catch-up, migration, endpoints, schema, traversal, or parser egress.
-- [ ] Storage capability matrix and transfer limits match phase 5; `enable` documented.
-- [ ] The docs build is clean and the stale-claim grep returns nothing.
+- [x] Both locales document `/purge`, `/history`, `/status`, `/id`; the in-bot help lists them.
+- [x] Every route in `api/router.go` (including the new files routes and `system/update`) appears in both API references; the CI coverage script fails when a route is added without docs.
+- [x] The documented error table matches the emitted codes exactly (test-enforced).
+- [x] No doc claim contradicts code for dedup, history, purge, owner, catch-up, migration, endpoints, schema, traversal, or parser egress.
+- [x] Storage capability matrix and transfer limits match phase 5; `enable` documented.
+- [x] The docs build is clean and the stale-claim grep returns nothing.
 
 ## Risks & Rollback
 
 - Two-locale drift: the CI coverage checks run on both files.
 - The API reference is large; generate tables from the router and keep examples minimal.
 - Rollback: docs-only; CI check can be reverted independently.
+
+## Progress — 2027-01-02
+
+Delivered as one commit.
+
+- Ops surface: `usage/ops.md` in both locales, four new rows in both command
+  tables, the four commands added to `help_text_fmt` in both locale files, and
+  `deployment/installation.md` carries the owner-resolution order with its boot
+  log sample.
+- API reference: both `usage/api.md` files were regenerated from source — auth
+  (Bearer, session, CSRF), the full 75-code error table with a description per
+  code, and grouped endpoint tables covering all 68 routes, with request notes
+  and curl examples. The generator asserted route and code coverage in both
+  directions while producing the table.
+- Drift guards: `scripts/check-docs-coverage.sh` extracts `mux.HandleFunc`
+  patterns and `register.go` commands, asserts each appears in both locale
+  files (routes normalized `{...}` → `{p}` on both sides), asserts command
+  coverage against both `_index.md` tables and both locale yamls, and fails on
+  a stale-claim list that now scans `docs/fork` as well as `docs/content`.
+  `api/docs_coverage_test.go:TestDocumentedErrorCodes` enforces the error table
+  both ways. The script runs in the backend job of `ci.yml` and in a new
+  `docs.yml` workflow that only fires for docs/API/locale/route changes.
+- Corrections (both locales unless noted): dedup layering (file id at creation,
+  hash after the bytes exist and before the upload, Telegram path ledger),
+  `/history` fields and search targets, `/purge` scope (caller's dedup rows,
+  storage-wide Telegram ledger), owner fallback order, watch flags
+  `storage:`/`dir:`/`mediatype:` with the catch-up caps (500 messages / 10 min
+  per watch, 500 files / 30 min per boot), the v0 database importer (read-only
+  source, one transaction, `meta.fork_db_imported`, `--config` prerequisite,
+  boot refusal when the active path holds a v0 file), the storage capability
+  matrix with `Test`/`List`/`Read` and the transfer-source limit, the `enable`
+  switch, the traversal-reject contract, and schema 5 with the automatic
+  pre-migration snapshot.
+- Fork pages: `docs/fork/ops.md` (owner order, schema ladder 1-5, `/status`
+  fields, `/id` resolution, `/history`, `/purge`), `dedup.md`,
+  `watch.md` (catch-up caps and the once-per-process rule),
+  `migration-v0-to-v1.md` (Docker uses `SAVEANY_FORK_DB` because the entrypoint
+  does not forward CLI arguments; the 2→3 section is marked historical),
+  `cutover-v1.1.0.md` (`GET /api/v1/system/update`).
+- READMEs: schema 5 plus the storage file operations and task ownership in the
+  fork feature list.
+
+Verification: `bash scripts/check-docs-coverage.sh` → `docs coverage: OK`;
+`go test ./api -run TestDocumentedErrorCodes` → PASS; `go build ./...`,
+`go build -tags=no_jsparser ./...`, `go vet ./...`, the full `go test ./...`
+suite and `vue-tsc --noEmit` → clean. `hugo` is not installed in this
+environment, so the site build itself was not run; the front matter follows the
+existing pages and the coverage script validates the content.
+

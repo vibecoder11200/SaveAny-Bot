@@ -78,7 +78,7 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:28080/api/v1/meta
    one batch with one new subdirectory.
 6. Restart once: queued/upload tasks resume or fail with a clear error; watch
    catch-up runs with cursors.
-7. `/status` renders; `GET /api/v1/update` is reachable.
+7. `/status` renders; `GET /api/v1/system/update` is reachable.
 
 ## 4. Switch
 
@@ -95,7 +95,8 @@ systemctl start saveany-bot
 Docker equivalent: update the volume/bind source to the upgraded copy, then
 `docker compose up -d`.
 
-Re-run the meta check (`schema_version: 3`), `/status`, a save + dedup repeat
+Re-run the meta check (`GET /api/v1/meta` reports the release's schema version
+— 3 for this cutover, 5 on the current fork), `/status`, a save + dedup repeat
 and one web upload against the switched instance.
 
 ## 5. Rollback

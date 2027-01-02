@@ -36,8 +36,10 @@ bot:
       /watch - Watch chats and notifications (UserBot)
       /parser - Manage parser plugins
       /update - Check for updates
-
-      Usage guide: https://sabot.unv.app/usage
+      /purge - Clear a storage's dedup and saved-path ledgers
+      /history - Show saved file history
+      /status - Show bot status (owner only)
+      /id - Resolve a username or chat id
     cmd:
       start: "Open help"
       save: "Save files"

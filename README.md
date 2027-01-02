@@ -32,6 +32,11 @@
 >   forwarded media into one new subdirectory; interactive only, `/watch` unchanged.
 > - **Web upload** — [web-upload.md](docs/fork/web-upload.md): `POST /api/v1/uploads` stages a local
 >   file and saves it to any storage (4096 MB default cap, resume and cleanup included).
+> - **Storage file operations** — delete, copy and move over every backend that can honour them,
+>   exposed in the console browser and at `/api/v1/storages/{storage_id}/files`; destructive calls need an
+>   explicit `web.api_token`.
+> - **Task ownership** — every bot task records its requester; `/tasks`, cancels and the API filter
+>   honour it.
 > - **Resend by file ID** for telegram→telegram saves (no re-download/re-upload).
 > - **Download guards**: stall watchdog, FLOOD_WAIT meter, edit-flood backoff on progress messages.
 > - **v0→v1 data importer** — [migration-v0-to-v1.md](docs/fork/migration-v0-to-v1.md): one-shot
@@ -40,9 +45,10 @@
 > Images: `Dockerfile.micro` (alpine + curl) and `Dockerfile.pico` (scratch, `sqlite_glebarez`) build
 > WITHOUT the web console bundle (API serves, UI blank) and WITHOUT ffmpeg/yt-dlp (telegram auto-split
 > and yt-dlp parsing degrade; absence is warned at config time). Migrating production from v0:
-> [migration guide](docs/fork/migration-v0-to-v1.md). Database schema is **3** (fork v2 tables +
-> upstream v1.1.0's `merge_forward` renumbered to v3); stock upstream v1.1.0 databases are repaired
-> on boot. Production upgrade: [cutover runbook](docs/fork/cutover-v1.1.0.md).
+> [migration guide](docs/fork/migration-v0-to-v1.md). Database schema is **5** (fork v2 tables,
+> upstream v1.1.0's `merge_forward` renumbered to v3, v4 task ownership, v5 the Telegram ledger and
+> resumable moves); stock upstream v1.1.0 databases are repaired on boot. Production upgrade:
+> [cutover runbook](docs/fork/cutover-v1.1.0.md).
 
 ## 🎯 Features
 

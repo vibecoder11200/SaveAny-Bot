@@ -22,11 +22,14 @@
 > 新增特性(文档见 [docs/fork/](docs/fork/)):watch 扩展(每-watch 覆盖、专辑过滤、启动补齐)、
 > 三层内容去重(`/history`、`/purge`)、运维命令(`/status`、`/id`)、file-id 秒传、
 > 下载守卫(停滞看门狗、FLOOD_WAIT 计量)、v0→v1 数据导入(`--fork-db`)、
+> 存储文件操作(删除、复制、移动;控制台浏览与 `/api/v1/storages/{storage_id}/files`,破坏性调用需显式 `web.api_token`)、
+> 任务归属(记录发起者,`/tasks`、取消与接口过滤均按归属生效)、
 > 连续转发合批(仅交互式,`/watch` 不受影响,见 [merge-forward.md](docs/fork/merge-forward.md))、
 > Web 本地上传(`POST /api/v1/uploads`,默认 4096 MB,见 [web-upload.md](docs/fork/web-upload.md))。
 > 镜像 `Dockerfile.micro` / `Dockerfile.pico` 不含 web 控制台与 ffmpeg/yt-dlp(启动时会警告降级)。
-> 数据库 schema 为 **3**(fork v2 表 + 上游 v1.1.0 的 `merge_forward` 重编号为 v3);上游 v1.1.0
-> 数据库在启动时自动补齐 fork 结构。生产升级见 [cutover 手册](docs/fork/cutover-v1.1.0.md)。
+> 数据库 schema 为 **5**(fork v2 表、上游 v1.1.0 的 `merge_forward` 重编号为 v3、v4 任务归属、
+> v5 Telegram 账本与可续传的移动);上游 v1.1.0 数据库在启动时自动补齐 fork 结构。生产升级见
+> [cutover 手册](docs/fork/cutover-v1.1.0.md)。
 
 ## 特性
 

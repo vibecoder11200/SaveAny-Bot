@@ -1,26 +1,32 @@
 # Content dedup (3 layers)
 
-The fork deduplicates saves per user across three layers, checked in order —
-the first hit skips the work of the layers below it. A re-save of identical
-content is blocked BEFORE any download or upload happens.
+The fork deduplicates saves per user across three layers, checked in order — the
+first hit skips the work of the layers below it. Only the first layer can decide
+before any I/O: the hash layer needs the downloaded bytes, and the Telegram
+ledger needs a resolved destination path.
 
 ## Layer 1 — Telegram file ID
 
-Checked at task creation. Telegram assigns a stable file ID to identical
-media; a hit means the exact file was already saved by this user to this
-storage. Zero network I/O to decide.
+Checked when the task is created, before anything is downloaded. Telegram
+assigns a stable file ID to identical media; a hit means the exact file was
+already saved by this user to this storage. Zero network I/O to decide, and a
+skip here saves both the download and the upload.
 
 ## Layer 2 — Content hash
 
-Checked at task creation for sources that have no file ID (the sha256 of
-content seen before). Applies across renames and name collisions.
+Checked once the bytes exist and before the upload: the sha256 of the downloaded
+cache file compared against hashes this user already recorded for the storage.
+It catches identical content that arrived under a different file ID, so it
+survives renames and re-uploads. A hit skips the upload; the download has
+already happened.
 
 ## Layer 3 — Re-save ledger (telegram saved paths)
 
 For telegram storage: a ledger of every path this bot has saved through that
-storage. Telegram offers no way to ask whether a file already exists in a
-chat, so conflict detection and skip-on-recovery ride on this ledger. Files
-placed into the chat by hand are invisible to it.
+storage, consulted when the destination path is resolved. Telegram offers no way
+to ask whether a file already exists in a chat, so conflict detection and
+skip-on-recovery ride on this ledger. Files placed into the chat by hand are
+invisible to it.
 
 ## Semantics
 
@@ -38,11 +44,15 @@ placed into the chat by hand are invisible to it.
   never touched this disk.
 - **Overwrite disables creation-time checks**: choosing overwrite means the
   user asked to replace, so dedup does not second-guess it.
-- Watch tasks run the same layers, except that the skip strategy's
-  exists-check replaces the skip prompt in unattended flushes.
+- Watch tasks run the same layers, except that the `skip` conflict strategy
+  asks the backend instead of the user: `Storage.Exists` on the destination
+  path drops the file from the batch, silent because a watched chat has no
+  prompt to answer.
 
 ## Inspecting and clearing
 
-- `/history` shows what the ledgers remember (see [ops.md](ops.md)).
-- `/purge <storage>` clears both ledgers for one storage — after deleting
+- `/history` lists the rows the caller's own saves recorded (see
+  [ops.md](ops.md)); `/history stats` aggregates them.
+- `/purge <storage>` clears the caller's dedup rows for that storage together
+  with the storage-wide Telegram saved-path ledger — run it after deleting
   files by hand outside the bot.

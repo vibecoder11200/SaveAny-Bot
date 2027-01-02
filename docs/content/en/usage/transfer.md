@@ -44,7 +44,7 @@ The bot will:
 
 Notes:
 
-- Source storage must support listing and reading
-- Target storage must support writing
+- Source storage must support listing and reading: local, Alist, WebDAV and Rclone qualify. An S3 or Telegram storage can be a target but not a source, and the command refuses before a task is created.
+- Target storage must support writing, which every backend does.
 - Real-time progress is displayed during transfer
 - Transfer tasks can be cancelled

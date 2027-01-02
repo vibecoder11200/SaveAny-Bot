@@ -36,8 +36,10 @@ bot:
       /watch - 监听聊天和通知（UserBot）
       /parser - 管理解析器插件
       /update - 检查更新
-
-      使用帮助: https://sabot.unv.app/usage
+      /purge - 清除某存储的去重与已保存路径记录
+      /history - 查看已保存文件历史
+      /status - 查看机器人状态（仅所有者）
+      /id - 解析用户名或聊天 ID
     cmd:
       start: "打开帮助"
       save: "保存文件"

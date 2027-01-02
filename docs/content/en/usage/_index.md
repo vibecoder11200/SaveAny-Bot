@@ -23,6 +23,13 @@ This page introduces some of Save Any Bot's features and basic usage. If you can
 | `/watch` | Watch chats and manage notifications/peer sync (UserBot) |
 | `/parser` | Manage parser plugins |
 | `/update` | Check for updates |
+| `/purge` | Reset a storage's saved-file and dedup ledgers (owner only) |
+| `/history` | Show what you saved, search it, or print totals |
+| `/status` | Show the running instance's state (owner only) |
+| `/id` | Resolve a username or chat ID |
+
+See [Operations commands](./ops) for `/history`, `/status`, `/id` and `/purge`
+in detail.
 
 
 ## Task Ownership

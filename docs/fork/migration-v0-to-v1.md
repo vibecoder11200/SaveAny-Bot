@@ -67,8 +67,11 @@ saveany --data-dir /data-v1 \
   database before any guard could run, destroying the rollback artifact. The
   boot guard detects a v0-shaped file at the active path and refuses with the
   remediation message.
-- Docker: pass the same flags; mount the fresh dir and the snapshot read-only
-  (`-v /backups:/srv/v0:ro`, `--fork-db /srv/v0/v0-snapshot.db`).
+- Docker: the image entrypoint execs the binary without forwarding arguments,
+  so use the environment form `SAVEANY_FORK_DB=/srv/v0/v0-snapshot.db` and
+  mount the fresh dir plus the snapshot read-only (`-v /backups:/srv/v0:ro`).
+  `SAVEANY_CONFIG` does not exist: put the old `config.toml` at
+  `/app/config.toml` (or pass `--config` to the binary outside Docker).
 
 Docker images: `micro` and `pico` build with `-tags=no_jsparser,no_playwright`
 (+`sqlite_glebarez` on pico); they bundle NO ffmpeg/yt-dlp (telegram
@@ -128,6 +131,12 @@ skip it.
 
 ## Fork v1.1.0 upgrade (schema 2 → 3)
 
+This section records the historical jump to 3. The ladder continued afterwards:
+4 adds task ownership (`task_records.owner_user_id`) and 5 adds the Telegram
+media-group ledger, the message mapping on `telegram_saved_files` and the move
+intents — see [ops.md](ops.md) for the current schema and its pre-migration
+snapshot.
+
 The fork owns schema 2; upstream v1.1.0's `users.merge_forward` step ships as
 version 2 upstream and is renumbered to **3** here. Upgrading a production
 fork install (already schema 2):
@@ -145,8 +154,9 @@ SELECT COUNT(*) FROM pragma_table_info('users') WHERE name = 'media_filter';  --
 PRAGMA integrity_check; -- ok
 ```
 
-   `GET /api/v1/meta` (Bearer token) returns `schema_version: 3`; user/watch/
-   dedup counts match the pre-upgrade copy.
+   `GET /api/v1/meta` (Bearer token) reports the running release's schema
+   version (3 for this jump, 5 today); user/watch/dedup counts match the
+   pre-upgrade copy.
 4. Point the service at the upgraded copy (see
    [cutover-v1.1.0.md](cutover-v1.1.0.md)); the old dir is the instant
    rollback.

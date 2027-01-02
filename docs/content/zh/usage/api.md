@@ -1,665 +1,266 @@
 ---
 title: "HTTP API"
-weight: 20
+weight: 30
 ---
 
 # HTTP API
 
-SaveAny-Bot 提供 HTTP API，支持通过脚本或第三方程序创建下载/转存任务、查询状态及取消任务。
-
-## 启用 API
-
-API 与 Web 控制台共用监听地址和端口，不需要单独启用。Web 控制台默认监听 `127.0.0.1:28080`。在 **设置 → Web** 中配置访问 Token：
-
-- `访问 Token`：用于 `/?token=...` 直接登录 Web UI，也用于 API 的 `Authorization: Bearer <token>`。
-- `监听地址`：控制台与 API 共用；需要从其他主机访问时使用 `0.0.0.0:28080`。
-
-所有接口位于 `/api/v1` 下。
+网页控制台的所有操作都通过这套 JSON API 完成，因此控制台能做的事情都可以脚本化。请求与响应均为 JSON；唯一的例外是 `GET /api/v1/auth/token` 建立会话后返回的重定向。API 与控制台监听同一端口，路径前缀为 `/api/v1`。
 
 ## 认证
 
-在 **设置 → Web** 中配置访问 Token，然后在请求头中携带：
+接受两种凭据：
 
-```
-Authorization: Bearer <your-token>
-```
+- **Bearer 令牌。** 发送 `Authorization: Bearer <token>`。令牌在配置了 `web.api_token` 时使用该值，否则使用启动时打印并在 **设置 → 网页** 中显示的随机令牌。
+- **会话 Cookie。** 使用密码调用 `POST /api/v1/auth/login` 会设置一个 `HttpOnly` 会话 Cookie。Cookie 会话的每次写请求都必须把 `GET /api/v1/auth/me` 返回的 CSRF 令牌放进 `X-CSRF-Token` 头；缺失或错误会返回 `403 csrf_failed`。Bearer 请求不需要 CSRF 头。
 
-未配置访问 Token 时，每次启动都会生成随机 Token，并作为 Web UI 直达地址的一部分打印到日志。该 Token 在当前进程内同样可用于 Bearer 认证。
+`GET /health`、`GET /api/v1/auth/token` 与 `POST /api/v1/auth/login` 是仅有的公开路由。其余路由在没有凭据时返回 `401 unauthorized`。
 
-也可以使用 Web 控制台登录 Cookie。使用 Cookie 的非 GET 请求还需要携带 `X-CSRF-Token`。
+破坏性的存储接口（`DELETE …/files` 与 `POST …/files/{copy,move}`）还要求**显式配置** `web.api_token`：只有进程令牌时会返回 `403 not_configured`。每次成功调用都会记录审计日志，包含凭据类型、存储、路径与结果。
 
-鉴权失败时返回 `401`：
-
-```json
-{ "error": "unauthorized", "message": "authentication required" }
+```bash
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/v1/tasks
 ```
 
-## 错误响应格式
-
-所有错误均使用统一的 JSON 格式：
-
-```json
-{
-  "error":   "error_code",
-  "message": "错误说明"
-}
+```bash
+# 密码登录：保留 Cookie，并在写请求中复用其 CSRF 令牌。
+curl -c cookies.txt -X POST http://localhost:8080/api/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"password":"..."}'
+curl -b cookies.txt http://localhost:8080/api/v1/auth/me
 ```
 
-常见错误码：
+## 错误
 
-| 错误码 | HTTP 状态 | 含义 |
+失败时返回 `{"error": "<code>", "message": "<detail>"}`，状态码见下表。校验失败时可能额外包含 `fields`，用于逐字段提示。
+
+| 错误码 | 状态码 | 含义 |
 |---|---|---|
-| `unauthorized` | 401 | 鉴权失败 |
-| `invalid_request` | 400 | 请求体/参数非法 |
-| `task_creation_failed` | 400 | 任务创建失败 |
-| `task_not_found` | 404 | 任务 ID 不存在 |
-| `cancel_failed` | 500 | 取消任务失败 |
-| `internal_error` | 500 | 服务器内部错误 |
+| `already_latest` | 409 | 要应用的版本已经是当前运行的版本 |
+| `bot_restart_failed` | 409 | 机器人无法重启 |
+| `bot_start_failed` | 400 | 机器人无法启动 |
+| `bot_stop_failed` | 409 | 机器人无法停止 |
+| `cancel_failed` | 500 | 任务取消失败 |
+| `client_unavailable` | 503 | 所需的 Telegram 客户端未运行 |
+| `csrf_failed` | 403 | Cookie 会话的写请求缺少 CSRF 头 |
+| `dir_exists` | 409 | 该用户与存储下已存在同一目录 |
+| `file_not_found` | 404 | 存储路径不存在 |
+| `incomplete_upload` | 400 | 创建任务前上传尚未完成 |
+| `install_failed` | 400 | 解析器插件安装失败 |
+| `insufficient_storage` | 507 | 目标空间不足以容纳上传 |
+| `internal_error` | 500 | 未预期的失败，消息中包含细节 |
+| `invalid_credentials` | 401 | 密码错误 |
+| `invalid_path` | 400 | 路径为空、指向目录或越出存储根目录 |
+| `invalid_request` | 400 | 请求体、ID 或参数无法解析 |
+| `invalid_token` | 401 | 访问令牌错误 |
+| `invalid_upload_limit` | 500 | 配置的上传上限无法解析 |
+| `major_upgrade_required` | 409 | 该更新需要手动进行大版本升级 |
+| `metadata_extraction_failed` | 400 | 提供的媒体元数据无法归一化 |
+| `metadata_not_found` | 404 | 该任务没有已存储的媒体元数据 |
+| `missing_bot_token` | 400 | 未配置机器人令牌 |
+| `no_release` | 404 | 没有与请求匹配的发布版本 |
+| `not_configured` | 403 | 该操作需要显式配置 web.api_token |
+| `not_found` | 404 | 没有匹配该请求的路由 |
+| `not_supported` | 501 | 后端无法在该路径上执行该操作 |
+| `not_updatable` | 409 | 当前构建无法自我更新（开发构建或权限不足） |
+| `nothing_to_retry` | 409 | 任务没有可重试的失败项 |
+| `parser_disabled` | 409 | 解析器插件已被禁用 |
+| `password_change_failed` | 400 | 密码修改被拒绝 |
+| `path_forbidden` | 403 | 路径超出可浏览范围 |
+| `path_not_found` | 404 | 文件系统路径不存在 |
+| `path_unavailable` | 400 | 请求的路径无法被解析器使用 |
+| `read_failed` | 500 | 上传内容读取失败 |
+| `retry_failed` | 500 | 重试任务无法入队 |
+| `retry_unsupported` | 400 | 任务类型或状态不支持重试 |
+| `session_cleanup_failed` | 500 | 过期会话清理失败 |
+| `settings_update_failed` | 400 | 某个设置值未通过校验 |
+| `snapshot_failed` | 500 | 无法写入迁移前数据库快照 |
+| `source_unavailable` | 409 | 传输或转发的源不可用 |
+| `storage_create_failed` | 400 | 存储配置无效 |
+| `storage_delete_failed` | 400 | 存储无法删除 |
+| `storage_exists` | 409 | 已存在同名存储 |
+| `storage_in_use` | 409 | 该存储被规则、监听或目录引用 |
+| `storage_missing` | 409 | 引用的存储不存在 |
+| `storage_not_found` | 404 | 没有该 ID 的已加载存储 |
+| `storage_operation_failed` | 502 | 后端拒绝了该文件操作 |
+| `storage_update_failed` | 400 | 存储更新无效 |
+| `sync_failed` | 409 | 对话同步无法执行 |
+| `target_exists` | 409 | 复制或移动目标已存在且未请求覆盖 |
+| `task_active` | 409 | 任务仍在排队或运行中 |
+| `task_creation_failed` | 400 | 任务参数被拒绝 |
+| `task_not_active` | 409 | 任务不在排队或运行状态 |
+| `task_not_found` | 404 | 没有该 ID 的任务 |
+| `tasks_running` | 409 | 仍有任务运行，进程暂时无法重启 |
+| `too_many_attempts` | 429 | 登录尝试次数超过限制 |
+| `unauthorized` | 401 | 没有有效令牌也没有会话 Cookie |
+| `update_check_failed` | 502 | 无法读取发布信息 |
+| `update_failed` | 500 | 更新无法应用 |
+| `upload_failed` | 500 | 上传内容无法保存 |
+| `upload_timeout` | 408 | 上传超过时间限制 |
+| `upload_too_large` | 413 | 上传超过配置上限 |
+| `user_exists` | 409 | 用户已存在 |
+| `user_not_found` | 404 | 没有该 ID 的用户 |
+| `userbot_login_failed` | 409 | UserBot 登录步骤失败 |
+| `userbot_logout_failed` | 500 | UserBot 注销失败 |
+| `validation_failed` | 400 | 某个请求字段被拒绝，`fields` 指出具体字段 |
+| `watch_exists` | 409 | 该用户已监听该聊天 |
+| `watch_not_found` | 404 | 没有匹配该用户与聊天的监听 |
+| `worker_create_failed` | 409 | worker 无法创建 |
+| `worker_disabled` | 400 | worker 已被禁用 |
+| `worker_not_found` | 404 | 没有该 ID 的 worker |
+| `worker_session_cleanup_failed` | 500 | worker 会话文件清理失败 |
+| `worker_start_failed` | 500 | worker 无法启动 |
+| `worker_update_failed` | 409 | worker 更新无效或与当前状态冲突 |
 
----
+## 接口
 
-## 接口列表
+除上面列出的三个公开路由外，下列路由均需认证。`{id}`、`{storage_id}`、`{dirID}`、`{ruleID}`、`{chatID}` 与 `{flow}` 是路径参数，任务 ID 同样作为路径参数。请求体为 JSON。
 
-### GET /health — 健康检查
+### 请求说明
 
-无需鉴权。
+- `POST /api/v1/tasks` 接收 `{"type": "<任务类型>", "storage_id": 1, ...}`；`GET /api/v1/task-types` 列出每种类型的参数及必填项。`path`、`dir_id` 与 `conflict_strategy` 为所有类型共用。
+- `GET /api/v1/tasks` 接受 `status`、`type`、`limit`、`offset` 与 `owner_user_id`。`owner_user_id` 是视图过滤：省略则列出全部，传 `0` 只列出无主任务。它不是权限边界——取消、重试与删除仍是管理员级操作。
+- `POST /api/v1/uploads` 以流式方式接收文件并创建上传任务；请求体即文件内容，存储选择通过控制台发送的查询参数或请求头传递。
+- `PUT /api/v1/settings/{group}` 接收该分组下的键；返回为 `__MASKED__` 的密文需省略以保留原值。
+- worker 与 UserBot 登录路由操作的是 Telegram 客户端而非存储数据：客户端未运行时会返回 `client_unavailable`。
 
-**响应 `200 OK`：**
-
-```json
-{ "status": "ok", "version": "1.0.0" }
-```
-
----
-
-### GET /api/v1/storages — 列出存储
-
-返回当前所有已加载的存储后端。
-
-**响应 `200 OK`：**
-
-```json
-{
-  "storages": [
-    {
-      "storage_id": 1,
-      "name": "local",
-      "type": "local",
-      "enable": true,
-      "config": { "base_path": "/app/downloads" },
-      "config_version": 1
-    }
-  ]
-}
-```
-
----
-
-### 存储文件
-
-以下接口用于浏览与修改存储中的文件。它们是唯一具备破坏性的存储接口，未配置 `web.api_token` 时会直接拒绝（`403 not_configured`），不会退回到进程自动生成的令牌，从而避免误调与人工操作无法区分。每次成功调用都会记录审计日志，包含凭据类型、存储、路径与结果。
-
-`capabilities` 由实际后端推导而非静态清单：初始化失败的存储不会出现在列表中，每一行也只带其真正支持的操作。
-
-| 接口 | 用途 |
-|---|---|
-| `GET /api/v1/storages/{id}/files?path=&limit=&offset=` | 列出目录，`total` 支持分页 |
-| `GET /api/v1/storages/{id}/files/stat?path=` | 查看单个路径 |
-| `DELETE /api/v1/storages/{id}/files?path=` | 删除单个文件 |
-| `POST /api/v1/storages/{id}/files/copy` | 将 `source_path` 复制到 `target_path` |
-| `POST /api/v1/storages/{id}/files/move` | 将 `source_path` 移动到 `target_path` |
-
-复制与移动的请求体为 `{"source_path": "...", "target_path": "...", "overwrite": false}`。它们不会自动改名：目标已存在时返回 `409 target_exists`，除非显式要求 `overwrite`。错误映射为 `400 invalid_path`（目录或越界路径）、`404 file_not_found`、`409 target_exists`、`501 not_supported`（后端不支持该操作，或 Telegram 账本行未记录消息 ID）以及 `502 storage_operation_failed`。
-
----
-
-### GET /api/v1/meta — API 与能力元数据
-
-返回冻结的 v1 能力词表和数据库 schema 版本。
-本 fork 返回 `3`：版本 2 是 fork 的去重/追更 schema，上游的 `merge_forward` 步骤
-在此 renumber 为 3（上游将其作为 2 发布）。
-
-```json
-{
-  "api_version": "v1",
-  "version": "1.0.0",
-  "schema_version": 5,
-  "chat_id_format": "bot_api",
-  "task_types": ["tgfiles", "tphpics", "parseditem", "directlinks", "aria2", "ytdlp", "transfer", "upload"],
-  "task_statuses": ["queued", "running", "completed", "partial", "failed", "cancelled"],
-  "task_item_statuses": ["completed", "failed", "skipped", "cancelled"],
-  "storage_types": ["local", "webdav", "alist", "telegram", "s3", "rclone"],
-  "rule_types": ["FILENAME-REGEX", "MESSAGE-REGEX", "IS-ALBUM"],
-  "filename_strategies": ["default", "message", "template"],
-  "conflict_strategies": ["rename", "ask", "overwrite", "skip"]
-}
-```
-
-聊天 ID 使用 Bot API 形式：用户为正数，普通群为负数，超级群和频道使用 `-100...`。
-
----
-
-### GET /api/v1/task-types — 列出支持的任务类型
-
-**响应 `200 OK`：**
-
-```json
-{
-  "types": [
-    { "type": "directlinks", "label": "directlinks" },
-    { "type": "tgfiles", "label": "tgfiles" }
-  ]
-}
-```
-
-`upload` 类型通过 `POST /api/v1/uploads` 创建，不使用 `POST /api/v1/tasks`。
-
----
-
-### GET /api/v1/media-metadata — 媒体元数据查询
-
-探测 Telegram 消息链接、直链音视频或 yt-dlp 支持的媒体链接，无需完整下载即可提取标题、缩略图、上传者和时长等元数据。
-
-请求：
+### 示例：创建直链任务
 
 ```bash
-curl -X GET "http://127.0.0.1:28080/api/v1/media-metadata?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3Dxxx" \
-  -H "Authorization: Bearer YOUR_TOKEN"
+curl -X POST http://localhost:8080/api/v1/tasks \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"type":"directlinks","storage_id":1,"path":"downloads","urls":["https://example.com/file.zip"]}'
 ```
-
-响应：
 
 ```json
 {
-  "url": "https://www.youtube.com/watch?v=xxx",
-  "title": "示例标题",
-  "thumbnail": "https://example.com/thumb.jpg",
-  "uploader": "示例上传者",
-  "duration_seconds": 213.0
-}
-```
-
-当缺少 `url` 参数时返回 `400 invalid_request`；当 Telegram、直链探测和 yt-dlp 都无法获取该链接时返回 `400 metadata_extraction_failed`。
-
----
-
-### POST /api/v1/tasks — 创建任务
-
-**请求头：**
-
-```
-Content-Type: application/json
-Authorization: Bearer <token>
-```
-
-**请求体：**
-
-```json
-{
-  "type":    "<任务类型>",
-  "storage_id": 1,
-  "path":    "<子目录>",
-  "webhook": "<回调URL>",
-  "params":  { }
-}
-```
-
-| 字段 | 类型 | 必填 | 说明 |
-|---|---|---|---|
-| `type` | string | 是 | 任务类型，见下文 |
-| `storage_id` | uint | 是 | 目标存储 ID |
-| `path` | string | 否 | 存储内的子目录路径 |
-| `webhook` | string | 否 | 任务完成/失败时的回调地址 |
-| `params` | object | 是 | 各任务类型的专属参数，见下文 |
-
-**响应 `201 Created`：**
-
-```json
-{
-  "task_id":      "abc123xyz",
-  "type":         "directlinks",
-  "status":       "queued",
-  "storage_id":   1,
-  "storage_name": "local",
-  "created_at": "2026-03-11T10:00:00Z"
-}
-```
-
-#### 任务类型与 params
-
-##### directlinks — 直接下载链接
-
-下载一个或多个 HTTP/HTTPS 直链文件。
-
-```json
-{
-  "type":    "directlinks",
-  "storage_id": 1,
-  "path":    "downloads",
-  "params": {
-    "urls": [
-      "https://example.com/file.zip",
-      "https://example.com/other.zip"
-    ]
-  }
-}
-```
-
-| params 字段 | 类型 | 必填 | 说明 |
-|---|---|---|---|
-| `urls` | []string | 是 | 下载地址列表，至少 1 条 |
-
-##### ytdlp — yt-dlp 视频下载
-
-{{< hint warning >}}
-需要在系统中安装 yt-dlp。
-{{< /hint >}}
-
-通过 yt-dlp 下载音视频，支持主流视频网站。
-
-```json
-{
-  "type":    "ytdlp",
-  "storage_id": 1,
-  "path":    "videos",
-  "params": {
-    "urls":  ["https://www.youtube.com/watch?v=xxx"],
-    "flags": ["--extract-audio", "--audio-format", "mp3"]
-  }
-}
-```
-
-| params 字段 | 类型 | 必填 | 说明 |
-|---|---|---|---|
-| `urls` | []string | 是 | 媒体链接列表，至少 1 条 |
-| `flags` | []string | 否 | 额外的 yt-dlp 命令行参数; `-o/--output` 仅使用其文件名模板 (下载目录由 bot 管理) |
-
-##### aria2 — Aria2 下载
-
-{{< hint warning >}}
-需要在 **设置 → Aria2** 中启用并配置 Aria2 RPC。
-{{< /hint >}}
-
-通过 Aria2 下载管理器下载文件，支持 HTTP/HTTPS、FTP、BitTorrent（磁力链接、种子）等协议。
-
-```json
-{
-  "type":    "aria2",
-  "storage_id": 1,
-  "path":    "downloads",
-  "params": {
-    "urls":    ["magnet:?xt=urn:btih:..."],
-    "options": { "split": "4" }
-  }
-}
-```
-
-| params 字段 | 类型 | 必填 | 说明 |
-|---|---|---|---|
-| `urls` | []string | 是 | 下载地址列表，至少 1 条 |
-| `options` | map[string]string | 否 | Aria2 下载选项 |
-
-##### parseditem — 解析器下载
-
-将 URL 交由已注册的 JS 插件或内置解析器处理后下载。
-
-```json
-{
-  "type":    "parseditem",
-  "storage_id": 1,
-  "path":    "parsed",
-  "params": {
-    "url": "https://some-site.com/page"
-  }
-}
-```
-
-| params 字段 | 类型 | 必填 | 说明 |
-|---|---|---|---|
-| `url` | string | 是 | 待解析的页面 URL |
-
-若没有任何解析器能处理该 URL，则返回 `400 task_creation_failed`。
-
-##### tgfiles — Telegram 消息文件下载
-
-通过 Telegram 消息链接下载文件。支持以下链接格式：
-
-- `https://t.me/username/123` — 公开频道/群组
-- `https://t.me/c/123456789/123` — 私有频道（数字 ID）
-- `https://t.me/c/123456789/111/456` — 话题消息
-- `https://t.me/username/111/456` — 用户名频道下的话题消息
-
-若消息属于媒体组（相册），默认下载整组文件。在链接末尾追加 `?single` 可强制只下载单条消息的文件。
-
-```json
-{
-  "type":    "tgfiles",
-  "storage_id": 1,
-  "path":    "telegram",
-  "params": {
-    "message_links": [
-      "https://t.me/username/123",
-      "https://t.me/c/1234567890/456"
-    ]
-  }
-}
-```
-
-| params 字段 | 类型 | 必填 | 说明 |
-|---|---|---|---|
-| `message_links` | []string | 否 | Telegram 消息链接列表；与 `chat_id` + `message_range` 二选一 |
-| `chat_id` | string | 否 | 与消息范围配合使用的 Bot API 聊天 ID 或用户名 |
-| `message_range` | string | 否 | 消息范围，例如 `100-120` |
-| `filter` | string | 否 | 可选正则，匹配消息文本或文件名 |
-
-##### tphpics — Telegraph 文章图片下载
-
-下载 Telegra.ph 文章中的所有图片。
-
-支持的链接前缀：`https://telegra.ph/`、`http://telegra.ph/`、`https://telegraph.co/`、`http://telegraph.co/`
-
-```json
-{
-  "type":    "tphpics",
-  "storage_id": 1,
-  "path":    "telegraph",
-  "params": {
-    "telegraph_url": "https://telegra.ph/Some-Article-01-01"
-  }
-}
-```
-
-| params 字段 | 类型 | 必填 | 说明 |
-|---|---|---|---|
-| `telegraph_url` | string | 是 | Telegra.ph 文章 URL |
-
-##### transfer — 存储间文件传输
-
-在两个存储后端之间直接传输文件，无需经过 Telegram。源存储须支持列举（list）和读取（read）操作。
-
-{{< hint info >}}
-`transfer` 任务中，顶层的 `storage_id` 字段仍然必须填写（用于通过参数校验），但实际使用的存储由 `params` 中的 `source_storage_id` 和 `target_storage_id` 决定。
-{{< /hint >}}
-
-```json
-{
-  "type":    "transfer",
-  "storage_id": 1,
-  "params": {
-    "source_storage_id": 2,
-    "source_path":       "backups/",
-    "target_storage_id": 1,
-    "target_path":       "restored/"
-  }
-}
-```
-
-| params 字段 | 类型 | 必填 | 说明 |
-|---|---|---|---|
-| `source_storage_id` | uint | 是 | 源存储 ID |
-| `source_path` | string | 是 | 源存储中的路径，须包含至少一个文件 |
-| `target_storage_id` | uint | 是 | 目标存储 ID |
-| `target_path` | string | 是 | 目标存储中的路径 |
-
----
-
-### POST /api/v1/uploads — 上传本地文件
-
-将浏览器或本机的原始文件上传到服务端，创建 `upload` 任务，再异步写入任意已配置的存储后端。Telegram、本地、WebDAV、Alist、S3 和 rclone 存储都使用同一接口。
-
-**请求头：**
-
-```
-Content-Type: application/octet-stream
-Authorization: Bearer <token>
-```
-
-可选请求头 `X-Webhook-URL` 用于指定任务完成或失败时的回调地址。
-
-**查询参数：**
-
-| 字段 | 类型 | 必填 | 说明 |
-|---|---|---|---|
-| `storage_id` | uint | 是 | 目标存储 ID |
-| `filename` | string | 是 | 目标文件名；只保留最后一段并清理不安全字符 |
-| `path` | string | 否 | 目标存储中的子目录 |
-| `overwrite` | bool | 否 | 是否覆盖目标文件，默认 `false` |
-
-请求体就是文件的原始字节，不要使用 base64 或 JSON 包装：
-
-```bash
-curl -X POST "http://127.0.0.1:28080/api/v1/uploads?storage_id=1&path=uploads&filename=movie.mkv" \
-  -H "Authorization: Bearer YOUR_TOKEN" \
-  -H "Content-Type: application/octet-stream" \
-  --data-binary @movie.mkv
-```
-
-使用 Web 控制台 Cookie 登录时，还需携带 `X-CSRF-Token`。
-
-**响应 `201 Created`：**
-
-```json
-{
-  "task_id": "abc123xyz",
-  "type": "upload",
+  "task_id": "c8f0...",
   "status": "queued",
-  "storage_id": 1,
-  "storage_name": "local",
-  "created_at": "2026-11-26T10:00:00Z"
+  "type": "directlinks"
 }
 ```
 
-文件完整保存到服务端临时目录后才会创建任务。超过 `web.max_upload_size_mb` 时返回 `413 upload_too_large`；临时目录空间不足时返回 `507 insufficient_storage`。读取请求体连续等待 30 秒后会中止（`408 upload_timeout`）。上传中断后需要从头重传。
+### 示例：修改所有者聊天
 
-如果存储后端因文件名冲突而重命名，已完成的任务会显示实际保存路径。如果 Telegram 因 `skip_large` 跳过文件，任务标记为失败，而不是已完成。
-
----
-
-### GET /api/v1/tasks — 列出所有任务
-
-返回所有任务，按创建时间由新到旧排序。任务记录和创建参数持久化在 SQLite 中；排队中和中断的任务会在重启后恢复。终态记录保留到通过 API 删除。
-
-**查询参数：** `status`、`type`、`limit`、`offset` 与 `owner_user_id`。`owner_user_id` 对应发起者的内部用户 ID；省略则列出全部任务，传 `0` 只列出无主任务（通过本 API 创建或由未记录归属的版本创建）。它只是展示过滤，并非权限边界：取消、重试与删除仍为管理员级操作。响应中的每个任务都会带上 `owner_user_id`。
-
-**响应 `200 OK`：**
-
-```json
-{
-  "tasks": [
-    {
-      "task_id":    "abc123xyz",
-      "type":       "directlinks",
-      "status":     "running",
-      "title":      "file.zip",
-      "owner_user_id": 1,
-      "storage_id":   1,
-      "storage_name": "local",
-      "path":       "downloads",
-      "error":      "",
-      "created_at": "2026-03-11T10:00:00Z",
-      "updated_at": "2026-03-11T10:00:05Z",
-      "progress": {
-        "total_bytes":      10485760,
-        "downloaded_bytes": 5242880,
-        "total_files":      3,
-        "downloaded_files": 1,
-        "percent":          50.0,
-        "speed_mbps":       12.5
-      }
-    }
-  ],
-  "total": 1
-}
+```bash
+curl -X PUT http://localhost:8080/api/v1/settings/web \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"owner_chat_id": 123456789}'
 ```
 
-`progress` 字段在 `total_bytes` 或 `total_files` 大于 0 时出现，其内部字段为 0 时会被省略。`percent` 在已知字节总量时按字节计算，否则回退为按文件数计算。`speed_mbps` 是任务开始运行以来的平均速度，而非瞬时速度。`error` 字段仅在有错误时出现。
+该值必须是已启用且在白名单中的用户，传 `0` 可清除。未显式配置时，机器人会退回使用此前启动捕获的值，再退回按 `users.id` 排序的第一个白名单用户。
 
----
+### 示例：检查更新
 
-### GET /api/v1/tasks/{task_id} — 查询任务
-
-**路径参数：** `task_id` — 创建任务时返回的 ID。
-
-**响应 `200 OK`：** 同上列表中的单个任务对象。
-
-**错误响应：**
-- `400 invalid_request` — 路径中未提供 task_id
-- `404 task_not_found` — 任务不存在
-
-任务对象在至少一个文件保存了消息元数据时会返回 `metadata_available`。
-
----
-
-### GET /api/v1/tasks/{task_id}/metadata — 查询消息元数据
-
-返回 Telegram 文件任务中每个已保存文件的消息元数据。需要先在 **设置 → 消息元数据** 中启用；元数据始终保存在本地数据库。启用“写入旁车 JSON”时还会在实际文件旁写入 `<文件路径>.meta.json`，Telegram 存储会跳过旁车。
-
-**路径参数：** `task_id` — 要查询的任务。
-
-**响应 `200 OK`：**
-
-```json
-{
-  "task_id": "abc123xyz",
-  "items": [
-    {
-      "index": 1,
-      "name": "saved-video.mp4",
-      "path": "downloads/saved-video.mp4",
-      "metadata": {
-        "version": 1,
-        "message": {
-          "id": 123,
-          "chat": { "id": -1001234567890, "title": "Channel" },
-          "sender": { "id": 123456789, "name": "Alice" },
-          "text": "caption",
-          "grouped_id": 999
-        },
-        "file": {
-          "name": "saved-video.mp4",
-          "media_type": "document",
-          "mime_type": "video/mp4",
-          "size": 12345678,
-          "width": 1920,
-          "height": 1080,
-          "duration": 123.4
-        }
-      }
-    }
-  ]
-}
+```bash
+curl -f -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/v1/system/update | jq .
 ```
 
-关闭“保存消息文本”时不会保存消息正文。不会保存 access hash、Token 或原始 Telegram 对象。
+`GET` 返回可用版本，`POST` 应用更新。`POST` 会先写入迁移前数据库快照；快照无法验证时返回 `snapshot_failed` 而不是继续更新。
 
-**错误响应：**
-- `400 invalid_request` — 路径中未提供 task_id
-- `404 task_not_found` — 任务不存在
-- `404 metadata_not_found` — 该任务没有已记录的元数据
 
----
+## 接口清单
 
-### POST /api/v1/tasks/{task_id}/retry — 重试失败文件
+### 认证
 
-使用已完成任务中失败的文件创建新任务。Bot 会重新拉取原始消息，同时刷新文件引用。仅支持 Telegram 文件任务（`tgfiles`）。
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| `POST` | `/api/v1/auth/login` | 用密码换取会话 Cookie |
+| `GET` | `/api/v1/auth/token` | 用查询参数中的访问令牌建立会话 |
+| `POST` | `/api/v1/auth/logout` | 注销当前会话 |
+| `GET` | `/api/v1/auth/me` | 返回当前会话信息 |
+| `POST` | `/api/v1/auth/password` | 修改控制台密码 |
+| `GET` | `/health` | 存活探针，返回版本（公开） |
 
-**路径参数：** `task_id` — 要重试的任务。
+### 元数据、引导与设置
 
-**响应 `202 Accepted`：**
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| `GET` | `/api/v1/meta` | 能力词表与数据库结构版本 |
+| `GET` | `/api/v1/onboarding` | 首次配置是否完成 |
+| `GET` | `/api/v1/settings` | 读取全部设置分组，密文已遮蔽 |
+| `PUT` | `/api/v1/settings/{group}` | 更新一个设置分组 |
 
-```json
-{ "task_id": "d4f7u1crvimcs4n4j8e1", "status": "queued", "file_count": 2 }
-```
+### 存储
 
-**错误响应：**
-- `409 task_active` — 任务仍在排队或运行中
-- `409 nothing_to_retry` — 没有失败或未完成的文件
-- `409 storage_missing` / `409 source_unavailable`
-- `400 retry_unsupported` — 该任务类型不支持重试
-- `503 client_unavailable` — 没有运行中的 Telegram 客户端
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| `GET` | `/api/v1/storages` | 列出已加载的存储 |
+| `POST` | `/api/v1/storages` | 新建存储 |
+| `PUT` | `/api/v1/storages/{storage_id}` | 更新存储 |
+| `DELETE` | `/api/v1/storages/{storage_id}` | 删除存储 |
+| `POST` | `/api/v1/storages/{storage_id}/test` | 测试存储连接 |
+| `GET` | `/api/v1/storages/{storage_id}/files` | 列出目录并返回能力集 |
+| `GET` | `/api/v1/storages/{storage_id}/files/stat` | 查看单个路径 |
+| `DELETE` | `/api/v1/storages/{storage_id}/files` | 删除单个文件（需显式令牌） |
+| `POST` | `/api/v1/storages/{storage_id}/files/copy` | 复制单个文件（需显式令牌） |
+| `POST` | `/api/v1/storages/{storage_id}/files/move` | 移动单个文件（需显式令牌） |
 
-任务响应包含单文件结果：列表响应返回失败总数（`failed_count`）以及每个任务最多 5 个失败项（`failed_items`），单任务查询返回全部记录（`items`）。
+### 用户、目录、规则与监听
 
----
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| `GET` | `/api/v1/users` | 列出用户 |
+| `POST` | `/api/v1/users` | 新建用户 |
+| `PUT` | `/api/v1/users/{id}` | 更新用户 |
+| `DELETE` | `/api/v1/users/{id}` | 删除用户 |
+| `GET` | `/api/v1/users/{id}/dirs` | 列出用户的存储目录 |
+| `POST` | `/api/v1/users/{id}/dirs` | 为用户新增目录 |
+| `DELETE` | `/api/v1/users/{id}/dirs/{dirID}` | 删除目录 |
+| `GET` | `/api/v1/users/{id}/rules` | 列出用户规则 |
+| `POST` | `/api/v1/users/{id}/rules` | 新建规则 |
+| `POST` | `/api/v1/users/{id}/rules/presets` | 导入规则预设 |
+| `DELETE` | `/api/v1/users/{id}/rules/{ruleID}` | 删除规则 |
+| `GET` | `/api/v1/users/{id}/watches` | 列出用户监听的聊天 |
+| `POST` | `/api/v1/users/{id}/watches` | 为用户新增监听 |
+| `DELETE` | `/api/v1/users/{id}/watches/{chatID}` | 停止监听某个聊天 |
 
-### POST /api/v1/tasks/{task_id}/cancel — 取消任务
+### Telegram 客户端
 
-取消排队中或运行中的任务。
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| `GET` | `/api/v1/telegram/status` | 机器人、UserBot 与 worker 状态 |
+| `POST` | `/api/v1/telegram/bot/start` | 启动机器人 |
+| `POST` | `/api/v1/telegram/bot/stop` | 停止机器人 |
+| `POST` | `/api/v1/telegram/bot/restart` | 重启机器人 |
+| `POST` | `/api/v1/telegram/userbot/login` | 开始 UserBot 登录 |
+| `POST` | `/api/v1/telegram/userbot/login/{flow}/code` | 提交登录验证码 |
+| `POST` | `/api/v1/telegram/userbot/login/{flow}/password` | 提交两步验证密码 |
+| `DELETE` | `/api/v1/telegram/userbot/login/{flow}` | 取消登录流程 |
+| `POST` | `/api/v1/telegram/userbot/logout` | 注销 UserBot |
+| `POST` | `/api/v1/telegram/userbot/sync-peers` | 刷新 UserBot 对话缓存 |
+| `GET` | `/api/v1/telegram/workers` | 列出机器人 worker |
+| `POST` | `/api/v1/telegram/workers` | 新建 worker |
+| `PUT` | `/api/v1/telegram/workers/{id}` | 更新 worker |
+| `DELETE` | `/api/v1/telegram/workers/{id}` | 删除 worker |
+| `POST` | `/api/v1/telegram/workers/{id}/start` | 启动 worker |
+| `POST` | `/api/v1/telegram/workers/{id}/stop` | 停止 worker |
+| `POST` | `/api/v1/telegram/workers/{id}/test` | 探测 worker 状态 |
 
-**路径参数：** `task_id` — 要取消的任务。
+### 任务与上传
 
-**响应 `202 Accepted`：**
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| `GET` | `/api/v1/tasks` | 按条件列出任务记录 |
+| `POST` | `/api/v1/tasks` | 创建任务 |
+| `GET` | `/api/v1/tasks/{id}` | 查看单个任务 |
+| `GET` | `/api/v1/tasks/{id}/metadata` | 读取任务的 Telegram 元数据 |
+| `POST` | `/api/v1/tasks/{id}/cancel` | 取消排队或运行中的任务 |
+| `POST` | `/api/v1/tasks/{id}/retry` | 重试失败任务 |
+| `DELETE` | `/api/v1/tasks/{id}` | 删除已结束的任务记录 |
+| `POST` | `/api/v1/uploads` | 以任务形式上传文件 |
+| `GET` | `/api/v1/task-types` | 列出任务类型及其参数 |
+| `GET` | `/api/v1/media-metadata` | 归一化 Telegram 媒体元数据 |
 
-```json
-{ "task_id": "abc123xyz", "status": "cancelled" }
-```
+### 解析器、文件系统与系统
 
-**错误响应：**
-- `409 task_not_active` — 任务已经结束
-- `404 task_not_found` — 任务不存在
-- `500 cancel_failed` — 取消操作失败
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| `GET` | `/api/v1/parsers` | 列出已安装的解析器插件 |
+| `POST` | `/api/v1/parsers` | 安装解析器插件 |
+| `GET` | `/api/v1/filesystem` | 浏览服务器文件系统 |
+| `GET` | `/api/v1/system/info` | 版本、运行时与路径 |
+| `POST` | `/api/v1/system/restart` | 重启进程 |
+| `GET` | `/api/v1/system/update` | 检查更新 |
+| `POST` | `/api/v1/system/update` | 执行更新 |
 
----
-
-### DELETE /api/v1/tasks/{task_id} — 删除任务
-
-删除已结束的任务及其记录。取消排队中或运行中的任务请使用 `POST /api/v1/tasks/{task_id}/cancel`。
-
-**路径参数：** `task_id`
-
-**响应 `204 No Content`：**
-- `409 task_active` — 请先取消任务
-- `404 task_not_found` — 任务不存在
-
----
-
-## 任务状态
-
-| 状态值 | 含义 |
-|---|---|
-| `queued` | 已入队，等待执行 |
-| `running` | 正在执行 |
-| `completed` | 已成功完成 |
-| `partial` | 已完成，但部分文件失败 |
-| `failed` | 执行失败 |
-| `cancelled` | 已通过取消接口取消 |
-
-排队中的任务和进程停止时正在运行的任务都会保存创建参数，重启后自动重新入队。Telegram 下载会从部分缓存继续，已完成上传的文件会被跳过。
-
----
-
-## Webhook 回调
-
-创建任务时可设置 `webhook` 字段。当任务进入 `completed`、`partial` 或 `failed` 状态时，Bot 会向该地址发送一个 `POST` 请求。
-
-{{< hint info >}}
-已取消的任务不会触发 Webhook，每个任务最多发送一次回调。
-{{< /hint >}}
-
-回调为异步发送，不会因为回调地址响应缓慢或不可达而阻塞任务。
-
-**回调请求头：**
-
-```
-Content-Type: application/json
-User-Agent: SaveAny-Bot/1.0
-```
-
-**回调请求体：**
-
-```json
-{
-  "task_id":      "abc123xyz",
-  "type":         "directlinks",
-  "status":       "completed",
-  "storage_id":   1,
-  "storage_name": "local",
-  "path":         "downloads",
-  "completed_at": "2026-03-11T10:01:00Z",
-  "error":        ""
-}
-```
-
-`completed_at` 仅在状态为 `completed`、`partial` 或 `failed` 时出现。`error` 仅在有错误时出现。
-
-**重试机制：** 最多尝试 3 次。响应非 2xx 或请求出错时会重试，间隔依次为 100 毫秒、400 毫秒。每次请求超时为 30 秒。

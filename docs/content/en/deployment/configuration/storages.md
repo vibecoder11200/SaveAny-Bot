@@ -4,7 +4,7 @@ title: "Storage Configuration"
 
 # Storage Configuration
 
-Add storages on the **Storages** page in the web console and fill in the fields below.
+Add storages on the **Storages** page in the web console and fill in the fields below. Every storage also has an `enable` switch: a disabled storage keeps its record and its name, but it is not loaded, so no command, rule, transfer or API call can target it until it is enabled again.
 
 Storage names can contain spaces, Unicode, and symbols (up to 64 characters, excluding control characters). Quote names containing spaces when using bot commands such as `/dirs` or `/transfer`. Rename a storage on the same page at any time; user defaults, directories, rules, and storage filters reference the stable storage ID, so they are unaffected by the name change.
 
@@ -17,14 +17,20 @@ A save never replaces an existing file unless an overwrite was requested. When t
 Each backend supports the operations it can actually perform, and the API and the
 console read that list from the live instance instead of a table:
 
-| Backend | Stat | Delete | Copy | Move |
-|---|---|---|---|---|
-| local | yes | files only | yes | yes (rename) |
-| Alist | yes | files only | yes | yes |
-| WebDAV | yes | files only | yes | yes |
-| S3 | yes | yes | yes (server-side) | copy + delete |
-| Rclone | yes | yes | yes | `moveto` |
-| Telegram | yes (ledger) | mapped rows only | forward | copy + delete |
+| Backend | Test | Stat | List | Read | Delete | Copy | Move |
+|---|---|---|---|---|---|---|---|
+| local | yes | yes | yes | yes | files only | yes | yes (rename) |
+| Alist | yes | yes | yes | yes | files only | yes | yes |
+| WebDAV | yes | yes | yes | yes | files only | yes | yes |
+| S3 | yes | yes | no | no | yes | yes (server-side) | copy + delete |
+| Rclone | yes | yes | yes | yes | yes | yes | `moveto` |
+| Telegram | yes | yes (ledger) | yes (ledger) | no | mapped rows only | forward | copy + delete |
+
+`Test` backs the connection check on the Storages page. `Read` is what a transfer
+source needs, so an S3 or Telegram storage can be a transfer destination but not
+a transfer source, and such a transfer is refused before it starts. S3 has no
+listing either, so browsing a directory on an S3 storage answers `not_supported`
+while saving, stat, delete, copy and move work.
 
 Deletion is never recursive. A directory path is refused by every backend, so a
 single request cannot remove a tree; WebDAV collections are refused before the
@@ -42,11 +48,15 @@ never deleted by mistake.
 Deleting a file also drops its dedup and saved-path rows, so saving the same
 content again works instead of being skipped as already present.
 
-Telegram can only act on the paths it saved after message ids were recorded. A
-row saved by an older release, or a split upload where one path became several
-messages, has no single message to change: reading and listing it works, while
-delete, copy and move answer `not_supported`. Those files stay in the chat and
-can still be re-sent.
+Telegram listing and stat come from the saved-path ledger, not from the chat:
+only paths this bot recorded are visible. Telegram can only act on the paths it
+saved after message ids were recorded. A row saved by an older release, or a
+split upload where one path became several messages, has no single message to
+change: stat and listing work, while delete, copy and move answer
+`not_supported`. Those files stay in the chat and can still be re-sent. Saves
+land in the configured chat and forum topic; an album sent to Telegram storage
+is one media group of at most 10 items, and an oversized video that has to be
+split becomes several messages that the ledger records as one unmapped path.
 
 The browser in the console, and the storage file routes of the API, need an
 explicit `web.api_token` for the destructive operations. Without it they answer
@@ -78,6 +88,8 @@ token = "your_token"
 ```text
 base_path = "./downloads" # Base path for local storage, all files will be stored under this path
 ```
+
+Storage paths are always relative to `base_path`. A path that would climb out of it — `..` segments, an absolute path, a Windows drive prefix or a NUL byte — is rejected instead of being written, so a crafted file name cannot create, move or delete anything outside the storage root.
 
 ## WebDAV
 `type=webdav`
