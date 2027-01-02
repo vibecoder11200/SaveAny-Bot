@@ -167,7 +167,7 @@ func (f *TaskFactory) createDirectLinksTask(taskID string, createdAt time.Time, 
 		return nil, fmt.Errorf("no URLs provided")
 	}
 
-	task := directlinks.NewTask(taskID, f.ctx, params.URLs, stor, req.Path, nil)
+	task := directlinks.NewTask(taskID, f.ctx, params.URLs, stor, req.Path, nil, 0)
 
 	err := f.registerAndEnqueueTask(task, tasktype.TaskTypeDirectlinks, stor.Name(), req.Path, req.Webhook)
 	if err != nil {
@@ -194,7 +194,7 @@ func (f *TaskFactory) createYTDLPTask(taskID string, createdAt time.Time, req *C
 		return nil, fmt.Errorf("no URLs provided")
 	}
 
-	task := ytdlp.NewTask(taskID, f.ctx, params.URLs, params.Flags, stor, req.Path, nil)
+	task := ytdlp.NewTask(taskID, f.ctx, params.URLs, params.Flags, stor, req.Path, nil, 0)
 
 	err := f.registerAndEnqueueTask(task, tasktype.TaskTypeYtdlp, stor.Name(), req.Path, req.Webhook)
 	if err != nil {
@@ -236,7 +236,7 @@ func (f *TaskFactory) createAria2Task(taskID string, createdAt time.Time, req *C
 		return nil, fmt.Errorf("failed to add aria2 task: %w", err)
 	}
 
-	task := aria2dl.NewTask(taskID, f.ctx, gid, params.URLs, aria2Client, stor, req.Path, nil)
+	task := aria2dl.NewTask(taskID, f.ctx, gid, params.URLs, aria2Client, stor, req.Path, nil, 0)
 
 	err = f.registerAndEnqueueTask(task, tasktype.TaskTypeAria2, stor.Name(), req.Path, req.Webhook)
 	if err != nil {
@@ -271,7 +271,7 @@ func (f *TaskFactory) createParsedTask(taskID string, createdAt time.Time, req *
 		return nil, fmt.Errorf("failed to parse URL: %w", err)
 	}
 
-	task := parsed.NewTask(taskID, f.ctx, stor, req.Path, item, nil)
+	task := parsed.NewTask(taskID, f.ctx, stor, req.Path, item, nil, 0)
 
 	err = f.registerAndEnqueueTask(task, tasktype.TaskTypeParseditem, stor.Name(), req.Path, req.Webhook)
 	if err != nil {
@@ -317,7 +317,7 @@ func (f *TaskFactory) createTGFilesTask(taskID string, createdAt time.Time, req 
 	if len(files) == 1 {
 		// userID 0: web-API-created tasks run content dedup off (locked
 		// decision — API saves have no user scope and must not share one).
-		tfileTask, err := tfile.NewTGFileTask(taskID, f.ctx, files[0], stor, path.Join(req.Path, files[0].Name()), nil, 0)
+		tfileTask, err := tfile.NewTGFileTask(taskID, f.ctx, files[0], stor, path.Join(req.Path, files[0].Name()), nil, 0, 0)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create tfile task: %w", err)
 		}
@@ -333,7 +333,7 @@ func (f *TaskFactory) createTGFilesTask(taskID string, createdAt time.Time, req 
 		}
 
 		// userID 0: web-API tasks run dedup off (locked decision, see above).
-		task = batchtfile.NewBatchTGFileTask(taskID, f.ctx, elems, nil, true, 0)
+		task = batchtfile.NewBatchTGFileTask(taskID, f.ctx, elems, nil, true, 0, 0)
 	}
 
 	err = f.registerAndEnqueueTask(task, tasktype.TaskTypeTgfiles, stor.Name(), req.Path, req.Webhook)
@@ -371,7 +371,7 @@ func (f *TaskFactory) createTPHPicsTask(taskID string, createdAt time.Time, req 
 	}
 
 	client := telegraph.NewClient()
-	task := tphtask.NewTask(taskID, f.ctx, phPath, pics, stor, req.Path, client, nil)
+	task := tphtask.NewTask(taskID, f.ctx, phPath, pics, stor, req.Path, client, nil, 0)
 
 	err = f.registerAndEnqueueTask(task, tasktype.TaskTypeTphpics, stor.Name(), req.Path, req.Webhook)
 	if err != nil {
@@ -435,7 +435,7 @@ func (f *TaskFactory) createTransferTask(taskID string, createdAt time.Time, req
 		elems = append(elems, *elem)
 	}
 
-	task := transfer.NewTransferTask(taskID, f.ctx, elems, nil, true)
+	task := transfer.NewTransferTask(taskID, f.ctx, elems, nil, true, 0)
 
 	err = f.registerAndEnqueueTask(task, tasktype.TaskTypeTransfer, targetStor.Name(), params.TargetPath, req.Webhook)
 	if err != nil {

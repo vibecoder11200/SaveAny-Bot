@@ -441,6 +441,8 @@ curl -X POST "http://127.0.0.1:28080/api/v1/uploads?storage_id=1&path=uploads&fi
 
 返回所有任务，按创建时间由新到旧排序。任务记录和创建参数持久化在 SQLite 中；排队中和中断的任务会在重启后恢复。终态记录保留到通过 API 删除。
 
+**查询参数：** `status`、`type`、`limit`、`offset` 与 `owner_user_id`。`owner_user_id` 对应发起者的内部用户 ID；省略则列出全部任务，传 `0` 只列出无主任务（通过本 API 创建或由未记录归属的版本创建）。它只是展示过滤，并非权限边界：取消、重试与删除仍为管理员级操作。响应中的每个任务都会带上 `owner_user_id`。
+
 **响应 `200 OK`：**
 
 ```json
@@ -451,6 +453,7 @@ curl -X POST "http://127.0.0.1:28080/api/v1/uploads?storage_id=1&path=uploads&fi
       "type":       "directlinks",
       "status":     "running",
       "title":      "file.zip",
+      "owner_user_id": 1,
       "storage_id":   1,
       "storage_name": "local",
       "path":       "downloads",

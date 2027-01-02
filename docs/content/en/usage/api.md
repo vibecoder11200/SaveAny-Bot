@@ -441,6 +441,8 @@ The completed task reports the final destination when the backend renames the fi
 
 Returns tasks newest first (by creation time). Task records and their creation parameters are persisted in SQLite; queued and interrupted tasks are resumed after a restart. Terminal records remain until deleted through the API.
 
+**Query parameters:** `status`, `type`, `limit`, `offset`, and `owner_user_id`. `owner_user_id` matches the requester's internal user id; omit it to list every owner, pass `0` to list only ownerless tasks (created through this API or by a version that did not record owners). It is a view filter, not an authorization boundary: cancel, retry, and delete stay admin-wide. Each task carries its `owner_user_id` in the response.
+
 **Response `200 OK`:**
 
 ```json
@@ -451,6 +453,7 @@ Returns tasks newest first (by creation time). Task records and their creation p
       "type":       "directlinks",
       "status":     "running",
       "title":      "file.zip",
+      "owner_user_id": 1,
       "storage_id":   1,
       "storage_name": "local",
       "path":       "downloads",

@@ -63,6 +63,14 @@ type ParamSource interface {
 	TaskParams() (json.RawMessage, error)
 }
 
+// OwnerInfo reports the users.id of the user who requested a task. Ownership
+// is separate from the dedup scope on purpose: a task saving into one user's
+// storage may be requested by another (a group prompt, an admin action), and
+// only ownership decides who may list or cancel it.
+type OwnerInfo interface {
+	OwnerUserID() uint
+}
+
 // ArtifactCleaner cleans up persisted or in-memory artifacts left by a
 // terminated task. task may be nil when cleaning from a persisted record.
 type ArtifactCleaner func(ctx context.Context, record *database.TaskRecord, task Executable)
@@ -189,12 +197,17 @@ func AddTaskWithSource(ctx context.Context, task Executable, source string) erro
 	if sink != nil {
 		ctx = taskevent.WithSink(ctx, sink)
 	}
+	ownerID := uint(0)
+	if owner, ok := task.(OwnerInfo); ok {
+		ownerID = owner.OwnerUserID()
+	}
 	record := &database.TaskRecord{
 		TaskID:        task.TaskID(),
 		Type:          task.Type().String(),
 		Title:         task.Title(),
 		Status:        taskstatus.Queued.String(),
 		Source:        source,
+		OwnerUserID:   ownerID,
 		ParamsVersion: taskspec.Version,
 	}
 	if destination, ok := task.(DestinationInfo); ok {
@@ -221,7 +234,9 @@ func AddTaskWithSource(ctx context.Context, task Executable, source string) erro
 		}
 		return fmt.Errorf("persist task record for %s: %w", task.TaskID(), err)
 	}
-	if err := initQueue().Add(queue.NewTask(ctx, task.TaskID(), task.Title(), task)); err != nil {
+	queued := queue.NewTask(ctx, task.TaskID(), task.Title(), task)
+	queued.OwnerID = ownerID
+	if err := initQueue().Add(queued); err != nil {
 		if sink != nil {
 			sink.Emit(taskevent.Event{TaskID: task.TaskID(), Phase: taskevent.PhaseDone, Err: err})
 		}
@@ -259,12 +274,16 @@ func HasTask(id string) bool {
 }
 
 // EnqueueExisting adds a rebuilt task without creating another record. The
-// progress sink factory is attached so the web console still tracks it.
-func EnqueueExisting(ctx context.Context, task Executable) error {
+// progress sink factory is attached so the web console still tracks it, and
+// the owner is taken from the record being resumed so a restart does not widen
+// who can see the task.
+func EnqueueExisting(ctx context.Context, task Executable, ownerID uint) error {
 	if sink := taskSinkFor(task, TaskSourceBot); sink != nil {
 		ctx = taskevent.WithSink(ctx, sink)
 	}
-	return initQueue().Add(queue.NewTask(ctx, task.TaskID(), task.Title(), task))
+	queued := queue.NewTask(ctx, task.TaskID(), task.Title(), task)
+	queued.OwnerID = ownerID
+	return initQueue().Add(queued)
 }
 
 func GetLength(ctx context.Context) int {
@@ -288,4 +307,12 @@ func GetRunningTasks(ctx context.Context) []queue.TaskInfo {
 
 func GetQueuedTasks(ctx context.Context) []queue.TaskInfo {
 	return queueInstance.QueuedTasks()
+}
+
+// TaskOwner reports the users.id recorded for a queued or running task.
+func TaskOwner(taskID string) (uint, bool) {
+	if queueInstance == nil {
+		return 0, false
+	}
+	return queueInstance.Owner(taskID)
 }

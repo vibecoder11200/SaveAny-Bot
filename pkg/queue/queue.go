@@ -171,6 +171,7 @@ func (tq *TaskQueue[T]) RunningTasks() []TaskInfo {
 			Title:     task.Title,
 			Created:   task.created,
 			Cancelled: task.Cancelled(),
+			OwnerID:   task.OwnerID,
 		})
 	}
 	return tasks
@@ -191,6 +192,7 @@ func (tq *TaskQueue[T]) QueuedTasks() []TaskInfo {
 				Title:     task.Title,
 				Created:   task.created,
 				Cancelled: task.Cancelled(),
+				OwnerID:   task.OwnerID,
 			})
 		}
 	}
@@ -231,4 +233,18 @@ func (tq *TaskQueue[T]) ActiveCount() int {
 	tq.mu.RLock()
 	defer tq.mu.RUnlock()
 	return tq.tasks.Len() + len(tq.runningTaskMap)
+}
+
+// Owner returns the users.id recorded for a queued or running task.
+func (tq *TaskQueue[T]) Owner(taskID string) (uint, bool) {
+	tq.mu.RLock()
+	defer tq.mu.RUnlock()
+	task, ok := tq.taskMap[taskID]
+	if !ok {
+		task, ok = tq.runningTaskMap[taskID]
+	}
+	if !ok {
+		return 0, false
+	}
+	return task.OwnerID, true
 }

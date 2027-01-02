@@ -51,7 +51,7 @@ func handleSaveCmd(ctx *ext.Context, update *ext.Update) error {
 	}
 	userId := responsibleUserID(update)
 	stors := storage.GetUserStorages(ctx, userId)
-	req, err := msgelem.BuildAddOneSelectStorageMessage(ctx, stors, file, msg.ID)
+	req, err := msgelem.BuildAddOneSelectStorageMessage(ctx, stors, file, msg.ID, requesterUserID(ctx, userId))
 	if err != nil {
 		logger.Errorf("Failed to build storage selection message: %s", err)
 		ctx.Reply(update, ext.ReplyTextString(i18n.T(i18nk.BotMsgCommonErrorBuildStorageSelectMessageFailed, map[string]any{"Error": err.Error()})), nil)
@@ -84,7 +84,7 @@ func handleSilentSaveReplied(ctx *ext.Context, update *ext.Update) error {
 	if err != nil {
 		return err
 	}
-	return shortcut.CreateAndAddTGFileTaskWithEdit(ctx, responsibleUserID(update), chatID(update), stor, dirutil.PathFromContext(ctx), file, msg.GetID())
+	return shortcut.CreateAndAddTGFileTaskWithEdit(ctx, responsibleUserID(update), chatID(update), stor, dirutil.PathFromContext(ctx), file, msg.GetID(), requesterUserID(ctx, responsibleUserID(update)))
 }
 
 func handleBatchSave(ctx *ext.Context, update *ext.Update, args []string) error {
@@ -207,7 +207,8 @@ func handleBatchSave(ctx *ext.Context, update *ext.Update, args []string) error 
 		// not in silent mode
 		stors := storage.GetUserStorages(ctx, responsibleUserID(update))
 		markup, err := msgelem.BuildAddSelectStorageKeyboard(stors, tcbdata.Add{
-			Files: files,
+			RequesterUserID: requesterUserID(ctx, responsibleUserID(update)),
+			Files:           files,
 		})
 		if err != nil {
 			log.FromContext(ctx).Errorf("Failed to build storage selection keyboard: %s", err)
@@ -224,5 +225,5 @@ func handleBatchSave(ctx *ext.Context, update *ext.Update, args []string) error 
 		})
 		return dispatcher.EndGroups
 	}
-	return shortcut.CreateAndAddBatchTGFileTaskWithEdit(ctx, responsibleUserID(update), chatID(update), stor, dirutil.PathFromContext(ctx), files, replied.ID)
+	return shortcut.CreateAndAddBatchTGFileTaskWithEdit(ctx, responsibleUserID(update), chatID(update), stor, dirutil.PathFromContext(ctx), files, replied.ID, requesterUserID(ctx, responsibleUserID(update)))
 }

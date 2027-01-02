@@ -8,8 +8,12 @@ import (
 )
 
 type Task[T any] struct {
-	ID        string
-	Title     string
+	ID    string
+	Title string
+	// OwnerID is the users.id of the user who requested the task. 0 means the
+	// task has no owner (created by the API or before ownership was recorded);
+	// only the resolved owner may see those.
+	OwnerID   uint
 	Data      T
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -24,6 +28,8 @@ type TaskInfo struct {
 	Created   time.Time
 	Cancelled bool
 	Title     string
+	// OwnerID mirrors Task.OwnerID so listings can be scoped by requester.
+	OwnerID uint
 }
 
 func NewTask[T any](ctx context.Context, id string, title string, data T) *Task[T] {

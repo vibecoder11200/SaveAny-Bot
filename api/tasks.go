@@ -65,11 +65,25 @@ func (s *server) listTasks(w http.ResponseWriter, r *http.Request) {
 		}
 		offset = parsed
 	}
+	// owner_user_id is a view filter, not an authorization boundary: cancel,
+	// retry and delete stay admin-global. Its presence selects a filter, so
+	// ?owner_user_id=0 lists ownerless rows while omitting it lists every owner.
+	var ownerFilter *uint
+	if raw, present := query["owner_user_id"]; present {
+		parsed, err := strconv.ParseUint(raw[0], 10, 64)
+		if err != nil {
+			WriteError(w, http.StatusBadRequest, "invalid_request", "invalid owner_user_id")
+			return
+		}
+		owner := uint(parsed)
+		ownerFilter = &owner
+	}
 	records, total, err := database.ListTaskRecords(r.Context(), database.TaskFilter{
-		Status: query.Get("status"),
-		Type:   query.Get("type"),
-		Limit:  limit,
-		Offset: offset,
+		Status:      query.Get("status"),
+		Type:        query.Get("type"),
+		OwnerUserID: ownerFilter,
+		Limit:       limit,
+		Offset:      offset,
 	})
 	if err != nil {
 		WriteError(w, http.StatusInternalServerError, "internal_error", err.Error())
@@ -312,6 +326,7 @@ func taskResponse(record *database.TaskRecord) TaskInfoResponse {
 		Type:        tasktype.TaskType(record.Type),
 		Status:      TaskStatus(record.Status),
 		Title:       record.Title,
+		OwnerUserID: record.OwnerUserID,
 		StorageID:   record.StorageID,
 		StorageName: record.StorageName,
 		Path:        record.Path,

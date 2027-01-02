@@ -43,7 +43,13 @@ func IsConflictStrategy(strategy string) bool {
 }
 
 type Add struct {
-	TaskType          tasktype.TaskType
+	TaskType tasktype.TaskType
+	// RequesterUserID and RequesterChatID identify who asked for this prompt.
+	// A callback must come from that same user: the storage selection belongs
+	// to the requester, not to whoever presses the button in a group.
+	RequesterUserID uint
+	RequesterChatID int64
+
 	SelectedStorageID uint
 	DirID             uint
 	SettedDir         bool

@@ -24,7 +24,8 @@ func CreateAndAddtelegraphWithEdit(
 	dirPath string, // unescaped ph path for file storage
 	pics []string,
 	stor storage.Storage,
-	trackMsgID int) error {
+	trackMsgID int,
+	ownerID uint) error {
 
 	injectCtx := tgutil.ExtWithContext(ctx.Context, ctx)
 	task := tphtask.NewTask(xid.New().String(),
@@ -35,6 +36,7 @@ func CreateAndAddtelegraphWithEdit(
 		dirPath,
 		tphutil.DefaultClient(),
 		tphtask.NewProgress(trackMsgID, chatID),
+		ownerID,
 	)
 	if err := core.AddTask(injectCtx, task); err != nil {
 		log.FromContext(ctx).Errorf("Failed to add task: %s", err)

@@ -12,8 +12,9 @@ import (
 // Version 2 adds the fork tables (dedup ledger, telegram saved-files ledger)
 // and the fork columns on users/watch_chats. Version 3 carries upstream's
 // schema step 2 (users.merge_forward): the fork claimed version 2 first, so
-// upstream steps are renumbered after it.
-const CurrentSchemaVersion = 3
+// upstream steps are renumbered after it. Version 4 adds task ownership
+// (task_records.owner_user_id and its index).
+const CurrentSchemaVersion = 4
 
 type schemaMigration struct {
 	version int
@@ -24,6 +25,14 @@ var schemaMigrations = []schemaMigration{
 	{version: 1, up: baselineSchema},
 	{version: 2, up: forkTables},
 	{version: 3, up: func(tx *gorm.DB) error { return tx.AutoMigrate(&User{}) }},
+	{version: 4, up: taskOwnershipSchema},
+}
+
+// taskOwnershipSchema adds task_records.owner_user_id. Existing rows stay 0:
+// their requester was never recorded and cannot be reconstructed, so they
+// belong to "ownerless" and only the resolved owner sees them.
+func taskOwnershipSchema(tx *gorm.DB) error {
+	return tx.AutoMigrate(&TaskRecord{})
 }
 
 func baselineSchema(tx *gorm.DB) error {
@@ -60,6 +69,7 @@ func forkTables(tx *gorm.DB) error {
 		&WatchChat{},         // + media_type, storage_id, dir_path, last_message_id
 		&SavedFileDedup{},    // new fork table
 		&TelegramSavedFile{}, // new fork ledger table
+		&TaskRecord{},        // + owner_user_id
 	); err != nil {
 		return err
 	}

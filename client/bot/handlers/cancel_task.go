@@ -20,6 +20,16 @@ func handleCancelCallback(ctx *ext.Context, update *ext.Update) error {
 		return fmt.Errorf("invalid callback data: %q", update.CallbackQuery.Data)
 	}
 	taskid := dataParts[1]
+	ownerID, known := core.TaskOwner(taskid)
+	if !known {
+		ctx.AnswerCallback(msgelem.AlertCallbackAnswer(update.CallbackQuery.GetQueryID(), i18n.T(i18nk.BotMsgCancelErrorCancelFailed, map[string]any{
+			"Error": "task is not queued or running",
+		})))
+		return dispatcher.EndGroups
+	}
+	if !authorizeTaskOwner(ctx, update, ownerID) {
+		return dispatcher.EndGroups
+	}
 	if err := core.CancelTask(ctx, taskid); err != nil {
 		log.FromContext(ctx).Errorf("Failed to cancel task %s: %v", taskid, err)
 		ctx.AnswerCallback(msgelem.AlertCallbackAnswer(update.CallbackQuery.GetQueryID(), i18n.T(i18nk.BotMsgCancelErrorCancelFailed, map[string]any{

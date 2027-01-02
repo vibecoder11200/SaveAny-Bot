@@ -22,7 +22,7 @@ func handleMessageLink(ctx *ext.Context, update *ext.Update) error {
 	userId := responsibleUserID(update)
 	stors := storage.GetUserStorages(ctx, userId)
 	if len(files) == 1 {
-		req, err := msgelem.BuildAddOneSelectStorageMessage(ctx, stors, files[0], replied.ID)
+		req, err := msgelem.BuildAddOneSelectStorageMessage(ctx, stors, files[0], replied.ID, requesterUserID(ctx, userId))
 		if err != nil {
 			logger.Errorf("Failed to build storage selection message: %s", err)
 			editReplied(i18n.T(i18nk.BotMsgCommonErrorBuildStorageSelectMessageFailed, map[string]any{
@@ -34,7 +34,8 @@ func handleMessageLink(ctx *ext.Context, update *ext.Update) error {
 		return dispatcher.EndGroups
 	}
 	markup, err := msgelem.BuildAddSelectStorageKeyboard(stors, tcbdata.Add{
-		Files: files,
+		RequesterUserID: requesterUserID(ctx, userId),
+		Files:           files,
 	})
 	if err != nil {
 		logger.Errorf("Failed to build storage selection keyboard: %s", err)
@@ -56,8 +57,9 @@ func handleSilentSaveLink(ctx *ext.Context, update *ext.Update) error {
 		return err
 	}
 	userId := responsibleUserID(update)
+	ownerID := requesterUserID(ctx, userId)
 	if len(files) == 1 {
-		return shortcut.CreateAndAddTGFileTaskWithEdit(ctx, userId, chatID(update), stor, dirutil.PathFromContext(ctx), files[0], replied.ID)
+		return shortcut.CreateAndAddTGFileTaskWithEdit(ctx, userId, chatID(update), stor, dirutil.PathFromContext(ctx), files[0], replied.ID, ownerID)
 	}
-	return shortcut.CreateAndAddBatchTGFileTaskWithEdit(ctx, userId, chatID(update), stor, dirutil.PathFromContext(ctx), files, replied.ID)
+	return shortcut.CreateAndAddBatchTGFileTaskWithEdit(ctx, userId, chatID(update), stor, dirutil.PathFromContext(ctx), files, replied.ID, ownerID)
 }

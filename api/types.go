@@ -119,10 +119,13 @@ type TaskProgress struct {
 }
 
 type TaskInfoResponse struct {
-	TaskID            string             `json:"task_id"`
-	Type              tasktype.TaskType  `json:"type"`
-	Status            TaskStatus         `json:"status"`
-	Title             string             `json:"title"`
+	TaskID string            `json:"task_id"`
+	Type   tasktype.TaskType `json:"type"`
+	Status TaskStatus        `json:"status"`
+	Title  string            `json:"title"`
+	// OwnerUserID is the requester's users.id; 0 marks an ownerless task
+	// (API-created, upload, or a row from before ownership was recorded).
+	OwnerUserID       uint               `json:"owner_user_id"`
 	Progress          *TaskProgress      `json:"progress,omitempty"`
 	StorageID         uint               `json:"storage_id"`
 	StorageName       string             `json:"storage_name"`

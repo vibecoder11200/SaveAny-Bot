@@ -32,6 +32,7 @@ const storages = ref<StorageRecord[]>([])
 const total = ref(0)
 const statusFilter = ref('')
 const typeFilter = ref('')
+const ownerFilter = ref('')
 const busyId = ref('')
 const loaded = ref(false)
 const createOpen = ref(false)
@@ -72,7 +73,15 @@ const typeOptions = computed(() => [
 
 async function load() {
   try {
-    const data = await tasksApi.list({ status: statusFilter.value, type: typeFilter.value, limit: 100 })
+    const owner = ownerFilter.value.trim()
+    const data = await tasksApi.list({
+      status: statusFilter.value,
+      type: typeFilter.value,
+      // Only send the filter when a value was typed: absent lists every owner,
+      // while 0 asks for ownerless tasks.
+      ownerUserId: owner === '' ? undefined : Number(owner),
+      limit: 100,
+    })
     tasks.value = data.tasks ?? []
     total.value = data.total ?? 0
   } catch (err) {
@@ -325,6 +334,18 @@ async function remove(taskId: string) {
       <div class="filter-field">
         <label for="task-type-filter">{{ t('tasks.filters.type') }}</label>
         <AppSelect id="task-type-filter" v-model="typeFilter" :options="typeOptions" @change="load" />
+      </div>
+      <div class="filter-field">
+        <label for="task-owner-filter">{{ t('tasks.filters.owner') }}</label>
+        <input
+          id="task-owner-filter"
+          v-model="ownerFilter"
+          type="number"
+          min="0"
+          inputmode="numeric"
+          :placeholder="t('tasks.filters.ownerPlaceholder')"
+          @change="load"
+        />
       </div>
       <div class="filter-spacer"></div>
       <span v-if="loaded" class="count">{{ t('tasks.count', { total }) }}</span>

@@ -36,6 +36,23 @@ func handleAddCallback(ctx *ext.Context, update *ext.Update) error {
 	msgID := update.CallbackQuery.GetMsgID()
 	userID := update.CallbackQuery.GetUserID()
 
+	// The storage selection belongs to the user who asked for the prompt. A
+	// different whitelisted user pressing the button must not inherit it, and
+	// the created task belongs to the requester, not to the clicker.
+	clicker, err := database.GetUserByChatID(ctx, userID)
+	if err != nil {
+		ctx.AnswerCallback(msgelem.AlertCallbackAnswer(queryID, i18n.T(i18nk.BotMsgCommonErrorNotOwner, nil)))
+		return dispatcher.EndGroups
+	}
+	ownerID, allowed := callbackOwner(data, clicker.ID)
+	if !allowed {
+		ctx.AnswerCallback(msgelem.AlertCallbackAnswer(queryID, i18n.T(i18nk.BotMsgCommonErrorNotOwner, nil)))
+		return dispatcher.EndGroups
+	}
+	if data.RequesterUserID == 0 {
+		log.FromContext(ctx).Warnf("Storage prompt %s carries no requester; attributing the task to the clicker %d", dataid, clicker.ID)
+	}
+
 	selectedStorage, err := storage.GetStorageByUserIDAndID(ctx, userID, data.SelectedStorageID)
 	if err != nil {
 		log.FromContext(ctx).Errorf("Failed to get storage: %s", err)
@@ -86,18 +103,18 @@ func handleAddCallback(ctx *ext.Context, update *ext.Update) error {
 			return shortcut.CreateAndAddBatchTGFileTaskWithOptions(ctx, userID, chatID(update), selectedStorage, dirPath, data.Files, msgID, shortcut.BatchTaskOptions{
 				ConflictStrategy: data.ConflictStrategy,
 				MergeBatch:       data.MergeBatch,
-			})
+			}, ownerID)
 		}
-		return shortcut.CreateAndAddTGFileTaskWithEdit(ctx, userID, chatID(update), selectedStorage, dirPath, data.Files[0], msgID, data.ConflictStrategy)
+		return shortcut.CreateAndAddTGFileTaskWithEdit(ctx, userID, chatID(update), selectedStorage, dirPath, data.Files[0], msgID, ownerID, data.ConflictStrategy)
 	case tasktype.TaskTypeTphpics:
-		return shortcut.CreateAndAddtelegraphWithEdit(ctx, chatID(update), data.TphPageNode, data.TphDirPath, data.TphPics, selectedStorage, msgID)
+		return shortcut.CreateAndAddtelegraphWithEdit(ctx, chatID(update), data.TphPageNode, data.TphDirPath, data.TphPics, selectedStorage, msgID, ownerID)
 	case tasktype.TaskTypeParseditem:
 		if len(data.ParsedItem.Resources) > 1 {
 			dirPath = path.Join(dirPath, fsutil.NormalizePathname(data.ParsedItem.Title))
 		}
-		shortcut.CreateAndAddParsedTaskWithEdit(ctx, selectedStorage, dirPath, data.ParsedItem, msgID, chatID(update))
+		shortcut.CreateAndAddParsedTaskWithEdit(ctx, selectedStorage, dirPath, data.ParsedItem, msgID, chatID(update), ownerID)
 	case tasktype.TaskTypeDirectlinks:
-		shortcut.CreateAndAddDirectTaskWithEdit(ctx, selectedStorage, dirPath, data.DirectLinks, msgID, chatID(update))
+		shortcut.CreateAndAddDirectTaskWithEdit(ctx, selectedStorage, dirPath, data.DirectLinks, msgID, chatID(update), ownerID)
 	case tasktype.TaskTypeAria2:
 		client, err := GetAria2Client()
 		if err != nil {
@@ -106,11 +123,11 @@ func handleAddCallback(ctx *ext.Context, update *ext.Update) error {
 			})))
 			return dispatcher.EndGroups
 		}
-		shortcut.CreateAndAddAria2TaskWithEdit(ctx, selectedStorage, dirPath, data.Aria2URIs, client, msgID, chatID(update))
+		shortcut.CreateAndAddAria2TaskWithEdit(ctx, selectedStorage, dirPath, data.Aria2URIs, client, msgID, chatID(update), ownerID)
 	case tasktype.TaskTypeYtdlp:
-		shortcut.CreateAndAddYtdlpTaskWithEdit(ctx, selectedStorage, dirPath, data.YtdlpURLs, data.YtdlpFlags, msgID, chatID(update))
+		shortcut.CreateAndAddYtdlpTaskWithEdit(ctx, selectedStorage, dirPath, data.YtdlpURLs, data.YtdlpFlags, msgID, chatID(update), ownerID)
 	case tasktype.TaskTypeTransfer:
-		return handleTransferCallback(ctx, userID, chatID(update), selectedStorage, dirPath, data, msgID)
+		return handleTransferCallback(ctx, userID, chatID(update), selectedStorage, dirPath, data, msgID, ownerID)
 	default:
 		return fmt.Errorf("unexcept task type: %s", data.TaskType)
 	}

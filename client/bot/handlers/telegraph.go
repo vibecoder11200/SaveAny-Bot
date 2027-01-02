@@ -30,10 +30,11 @@ func handleTelegraphUrlMessage(ctx *ext.Context, update *ext.Update) error {
 	userID := responsibleUserID(update)
 	stors := storage.GetUserStorages(ctx, userID)
 	markup, err := msgelem.BuildAddSelectStorageKeyboard(stors, tcbdata.Add{
-		TaskType:    tasktype.TaskTypeTphpics,
-		TphPageNode: result.Page,
-		TphDirPath:  result.TphDir,
-		TphPics:     result.Pics,
+		TaskType:        tasktype.TaskTypeTphpics,
+		RequesterUserID: requesterUserID(ctx, userID),
+		TphPageNode:     result.Page,
+		TphDirPath:      result.TphDir,
+		TphPics:         result.Pics,
 	})
 	if err != nil {
 		logger.Errorf("Failed to build storage selection keyboard: %s", err)
@@ -74,6 +75,6 @@ func handleSilentSaveTelegraph(ctx *ext.Context, update *ext.Update) error {
 	if p := dirutil.PathFromContext(ctx); p != "" {
 		dirpath = path.Join(p, dirpath)
 	}
-	return shortcut.CreateAndAddtelegraphWithEdit(ctx, chatID(update), result.Page, dirpath, result.Pics, stor, msg.ID)
+	return shortcut.CreateAndAddtelegraphWithEdit(ctx, chatID(update), result.Page, dirpath, result.Pics, stor, msg.ID, requesterUserID(ctx, responsibleUserID(update)))
 
 }

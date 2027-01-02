@@ -87,6 +87,8 @@ type taskListItem struct {
 	ID      string
 	Title   string
 	Created time.Time
+	// OwnerID is copied from the queue entry so a listing can be scoped.
+	OwnerID uint
 	// Position is the 1-based queue slot; 0 = not shown (running list).
 	Position int
 }
@@ -94,7 +96,7 @@ type taskListItem struct {
 func taskItems(tasks []queue.TaskInfo) []taskListItem {
 	items := make([]taskListItem, 0, len(tasks))
 	for _, task := range tasks {
-		items = append(items, taskListItem{ID: task.ID, Title: task.Title, Created: task.Created})
+		items = append(items, taskListItem{ID: task.ID, Title: task.Title, Created: task.Created, OwnerID: task.OwnerID})
 	}
 	return items
 }
@@ -107,6 +109,31 @@ func queuedTaskItems(tasks []queue.TaskInfo) []taskListItem {
 		items[i].Position = i + 1
 	}
 	return items
+}
+
+// filterTaskInfos keeps the tasks a viewer may see. Ownership is checked on
+// the queue entry, which is set at creation and survives a restart through the
+// task record.
+func filterTaskInfos(tasks []queue.TaskInfo, scope taskListScope) []queue.TaskInfo {
+	kept := make([]queue.TaskInfo, 0, len(tasks))
+	for _, task := range tasks {
+		if scope.allowsOwner(task.OwnerID) {
+			kept = append(kept, task)
+		}
+	}
+	return kept
+}
+
+// filterTaskItems keeps the list items whose owner the viewer may see. The
+// position carried by each item is preserved.
+func filterTaskItems(items []taskListItem, scope taskListScope) []taskListItem {
+	kept := make([]taskListItem, 0, len(items))
+	for _, item := range items {
+		if scope.allowsOwner(item.OwnerID) {
+			kept = append(kept, item)
+		}
+	}
+	return kept
 }
 
 func taskListText(title string, total int, items []taskListItem) string {
@@ -147,7 +174,8 @@ func cancelTaskRows(items []taskListItem) []tg.KeyboardInlineButtonRow {
 }
 
 func editRunningTasks(ctx *ext.Context, update *ext.Update) error {
-	tasks := core.GetRunningTasks(ctx)
+	scope := taskListScopeFor(ctx, update)
+	tasks := filterTaskInfos(core.GetRunningTasks(ctx), scope)
 	var text string
 	markup := taskBackMarkup()
 	if len(tasks) == 0 {
@@ -166,13 +194,15 @@ func editRunningTasks(ctx *ext.Context, update *ext.Update) error {
 }
 
 func editQueuedTasks(ctx *ext.Context, update *ext.Update) error {
-	tasks := core.GetQueuedTasks(ctx)
+	scope := taskListScopeFor(ctx, update)
+	// Number by global queue slot first, then filter: a task's position must
+	// reflect the real queue, not its rank inside the viewer's slice.
+	items := filterTaskItems(queuedTaskItems(core.GetQueuedTasks(ctx)), scope)
 	var text string
 	markup := taskBackMarkup()
-	if len(tasks) == 0 {
+	if len(items) == 0 {
 		text = i18n.T(i18nk.BotMsgTasksQueuedEmpty)
 	} else {
-		items := queuedTaskItems(tasks)
 		text = taskListText(i18n.T(i18nk.BotMsgTasksQueuedTitle), len(items), items)
 		markup.Rows = append(cancelTaskRows(items), markup.Rows...)
 	}
@@ -185,11 +215,12 @@ func editQueuedTasks(ctx *ext.Context, update *ext.Update) error {
 }
 
 func editFailedTasks(ctx *ext.Context, update *ext.Update) error {
-	failed, _, err := database.ListTaskRecords(ctx, database.TaskFilter{Status: "failed", Limit: taskListLimit})
+	scope := taskListScopeFor(ctx, update)
+	failed, _, err := database.ListTaskRecords(ctx, scope.listFilter("failed", taskListLimit))
 	if err != nil {
 		return err
 	}
-	partial, _, err := database.ListTaskRecords(ctx, database.TaskFilter{Status: "partial", Limit: taskListLimit})
+	partial, _, err := database.ListTaskRecords(ctx, scope.listFilter("partial", taskListLimit))
 	if err != nil {
 		return err
 	}
@@ -228,6 +259,17 @@ func handleRetryCallback(ctx *ext.Context, update *ext.Update) error {
 		return fmt.Errorf("invalid callback data: %q", update.CallbackQuery.Data)
 	}
 	taskID := args[1]
+	record, err := database.GetTaskRecord(ctx, taskID)
+	if err != nil {
+		log.FromContext(ctx).Errorf("failed to load task record %s: %v", taskID, err)
+		ctx.AnswerCallback(msgelem.AlertCallbackAnswer(update.CallbackQuery.GetQueryID(), i18n.T(i18nk.BotMsgRetryErrorFailed, map[string]any{
+			"Error": err.Error(),
+		})))
+		return dispatcher.EndGroups
+	}
+	if !authorizeTaskOwner(ctx, update, record.OwnerUserID) {
+		return dispatcher.EndGroups
+	}
 	candidates := []*ext.Context{ctx}
 	if uc := userclient.GetCtx(); uc != nil {
 		candidates = append(candidates, uc)

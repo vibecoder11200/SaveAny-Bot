@@ -156,7 +156,7 @@ func (t *Task) itemIsSkipped(id string) bool {
 // before the download (and before a resend attempt) avoids spending any
 // bandwidth on content the ledger has seen.
 func (t *Task) dedupSkipByFileID(ctx context.Context, logger *log.Logger, elem *TaskElement) bool {
-	if t.UserID == 0 {
+	if t.DedupScope() == 0 {
 		return false
 	}
 	fid := elem.File.FileUniqueID()
@@ -169,7 +169,7 @@ func (t *Task) dedupSkipByFileID(ctx context.Context, logger *log.Logger, elem *
 		return false
 	}
 	storageID := storage.ID(elem.Storage)
-	if !database.DedupHasFileID(ctx, t.UserID, storageID, fid) {
+	if !database.DedupHasFileID(ctx, t.DedupScope(), storageID, fid) {
 		return false
 	}
 	logger.Infof("dedup skip (file-id %s): already saved to storage %d, path %s", fid, storageID, elem.Path)
@@ -183,11 +183,11 @@ func (t *Task) dedupSkipByFileID(ctx context.Context, logger *log.Logger, elem *
 // cleaned up by the caller. Returns the content hash on a miss so the caller
 // can record it after a successful upload without re-hashing.
 func (t *Task) dedupSkipByHash(ctx context.Context, logger *log.Logger, elem *TaskElement) string {
-	if t.UserID == 0 {
+	if t.DedupScope() == 0 {
 		return ""
 	}
 	storageID := storage.ID(elem.Storage)
-	skip, hash := database.DedupSkipByHash(ctx, logger, t.UserID, storageID, elem.localPath, elem.Path)
+	skip, hash := database.DedupSkipByHash(ctx, logger, t.DedupScope(), storageID, elem.localPath, elem.Path)
 	if skip {
 		t.markItemSkipped(elem.ID)
 	}
@@ -197,7 +197,7 @@ func (t *Task) dedupSkipByHash(ctx context.Context, logger *log.Logger, elem *Ta
 // recordDedupAfterUpload indexes a genuinely uploaded element in the dedup
 // ledger; overwrite still records — the content is there either way.
 func (t *Task) recordDedupAfterUpload(ctx context.Context, logger *log.Logger, elem *TaskElement, size int64) {
-	if t.UserID == 0 {
+	if t.DedupScope() == 0 {
 		return
 	}
 	storageID := storage.ID(elem.Storage)
@@ -205,7 +205,7 @@ func (t *Task) recordDedupAfterUpload(ctx context.Context, logger *log.Logger, e
 		return
 	}
 	srcChat, srcMsg := tgutil.SourceFromTGFile(elem.File)
-	database.RecordDedupAfterUploadWithSource(ctx, logger, t.UserID, storageID,
+	database.RecordDedupAfterUploadWithSource(ctx, logger, t.DedupScope(), storageID,
 		elem.File.FileUniqueID(), elem.uploadHash, size, elem.Path, srcChat, srcMsg)
 }
 
@@ -243,7 +243,7 @@ func (t *Task) tryResendElem(ctx context.Context, logger *log.Logger, elem *Task
 		// A resend records the file id with an empty content hash — the
 		// bytes never touched this disk. Recording is idempotent against the
 		// partial unique indexes.
-		tgutil.RecordResendDedup(ctx, logger, t.UserID, storage.ID(elem.Storage), elem.File, elem.Path)
+		tgutil.RecordResendDedup(ctx, logger, t.DedupScope(), storage.ID(elem.Storage), elem.File, elem.Path)
 		t.markItemCompleted(elem.ID)
 		t.notifyStateChange(ctx)
 		return true, nil
@@ -343,7 +343,7 @@ func (t *Task) processBatch(ctx context.Context, group executionGroup) error {
 	// pass so the progress callback attribution between the two slices stays
 	// aligned. Hashing a 2GB file takes ~1-2s — negligible next to the
 	// download that produced it.
-	if t.UserID > 0 {
+	if t.DedupScope() > 0 {
 		if overwrite, _ := ctx.Value(ctxkey.OverwriteExisting).(bool); !overwrite {
 			filtered := make([]*TaskElement, 0, len(successElems))
 			for _, elem := range successElems {

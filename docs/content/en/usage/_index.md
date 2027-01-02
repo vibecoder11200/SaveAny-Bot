@@ -25,6 +25,10 @@ This page introduces some of Save Any Bot's features and basic usage. If you can
 | `/update` | Check for updates |
 
 
+## Task Ownership
+
+Every task created from a chat belongs to the user who requested it, recorded as the internal user id (not the Telegram chat id). `/tasks` lists only your own running, queued, failed, and partial tasks. The configured owner chat (`web.owner_chat_id`) sees every task, including ownerless ones created by the API or by a version that did not record owners. Cancelling or retrying a task other than your own fails with a generic error, so a task id read from a log does not grant access to it. A storage-selection prompt belongs to the user who asked for it: pressing its buttons from another account is rejected, and the task it creates is owned by the requester.
+
 ## File Transfer
 
 To use the bot's Telegram file saving feature, you need to send or forward the following types of messages to the bot:

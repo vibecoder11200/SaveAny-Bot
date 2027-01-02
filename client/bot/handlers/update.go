@@ -14,6 +14,7 @@ import (
 	"github.com/krau/SaveAny-Bot/common/i18n/i18nk"
 	"github.com/krau/SaveAny-Bot/common/selfupdate"
 	"github.com/krau/SaveAny-Bot/config"
+	"github.com/krau/SaveAny-Bot/database"
 	"github.com/krau/mygotg/dispatcher"
 	"github.com/krau/mygotg/ext"
 	"github.com/unvgo/ghselfupdate"
@@ -121,6 +122,17 @@ func handleUpdateCallback(ctx *ext.Context, u *ext.Update) error {
 			"Current": config.Version,
 		}),
 	})
+	// The new binary may migrate the schema on its next boot, and the schema
+	// cannot be un-migrated: refuse the upgrade when the snapshot fails.
+	if _, err := database.SnapshotForUpgrade(ctx); err != nil {
+		ctx.EditMessage(chatID(u), &tg.MessagesEditMessageRequest{
+			ID: u.CallbackQuery.GetMsgID(),
+			Message: i18n.T(i18nk.BotMsgUpdateErrorUpgradeFailed, map[string]any{
+				"Error": err.Error(),
+			}),
+		})
+		return dispatcher.EndGroups
+	}
 	latest, err := selfupdate.Update(currentV)
 	if err != nil {
 		ctx.EditMessage(chatID(u), &tg.MessagesEditMessageRequest{

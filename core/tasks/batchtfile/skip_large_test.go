@@ -7,8 +7,8 @@ import (
 
 	"github.com/gotd/td/telegram/downloader"
 	"github.com/gotd/td/tg"
-	"github.com/krau/SaveAny-Bot/core"
 	storcfg "github.com/krau/SaveAny-Bot/config/storage"
+	"github.com/krau/SaveAny-Bot/core"
 	storenum "github.com/krau/SaveAny-Bot/pkg/enums/storage"
 	"github.com/krau/SaveAny-Bot/storage"
 )
@@ -49,7 +49,7 @@ func TestSkipLargeElementMarksItemSkipped(t *testing.T) {
 		Path:    "inbox/big/big.bin",
 		File:    &skipLargeFile{name: "big.bin", size: 100},
 	}}
-	task := NewBatchTGFileTask("task-1", context.Background(), elems, nil, true, 0)
+	task := NewBatchTGFileTask("task-1", context.Background(), elems, nil, true, 0, 0)
 	if err := task.processElement(t.Context(), &task.elems[0]); err != nil {
 		t.Fatalf("processElement = %v, want nil for a policy skip", err)
 	}

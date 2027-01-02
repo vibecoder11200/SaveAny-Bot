@@ -115,13 +115,13 @@ func FailedTask(ctx context.Context, extCtxs []*ext.Context, taskID string) (str
 	taskCtx := storage.WithOverwrite(tgutil.ExtWithContext(ctx, taskExt))
 	var task core.Executable
 	if len(elems) == 1 {
-		single, err := tfile.NewTGFileTask(newID, taskCtx, elems[0].File, elems[0].Storage, elems[0].Path, nil, spec.UserID)
+		single, err := tfile.NewTGFileTask(newID, taskCtx, elems[0].File, elems[0].Storage, elems[0].Path, nil, spec.UserID, record.OwnerUserID)
 		if err != nil {
 			return "", 0, fmt.Errorf("failed to create retry task: %w", err)
 		}
 		task = single
 	} else {
-		task = batchtfile.NewBatchTGFileTask(newID, taskCtx, elems, nil, true, spec.UserID)
+		task = batchtfile.NewBatchTGFileTask(newID, taskCtx, elems, nil, true, spec.UserID, record.OwnerUserID)
 	}
 	if err := core.AddTaskWithSource(taskCtx, task, core.TaskSourceRetry); err != nil {
 		return "", 0, fmt.Errorf("failed to enqueue retry task: %w", err)

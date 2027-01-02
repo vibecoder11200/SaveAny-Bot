@@ -59,6 +59,9 @@ func ListTaskRecords(ctx context.Context, filter TaskFilter) ([]TaskRecord, int6
 	if filter.Type != "" {
 		query = query.Where("type = ?", filter.Type)
 	}
+	if filter.OwnerUserID != nil {
+		query = query.Where("owner_user_id = ?", *filter.OwnerUserID)
+	}
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err

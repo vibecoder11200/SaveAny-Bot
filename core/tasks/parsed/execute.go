@@ -144,14 +144,14 @@ func (t *Task) processResource(ctx context.Context, resource parser.Resource) er
 		// the upload; a miss still records the hash after the save.
 		storageID := storage.ID(t.Stor)
 		destPath := path.Join(t.StorPath, filename)
-		skip, uploadHash := database.DedupSkipByHash(ctx, logger, t.UserID, storageID, cacheFile.Name(), destPath)
+		skip, uploadHash := database.DedupSkipByHash(ctx, logger, t.DedupScope(), storageID, cacheFile.Name(), destPath)
 		if skip {
 			return nil
 		}
 		if err := t.Stor.Save(ctx, cacheFile, destPath); err != nil {
 			return err
 		}
-		database.RecordDedupAfterUpload(ctx, logger, t.UserID, storageID, "", uploadHash, resource.Size, destPath)
+		database.RecordDedupAfterUpload(ctx, logger, t.DedupScope(), storageID, "", uploadHash, resource.Size, destPath)
 		return nil
 	}, retry.Context(ctx), retry.RetryTimes(uint(config.C().Retry)))
 	if ctx.Err() != nil {

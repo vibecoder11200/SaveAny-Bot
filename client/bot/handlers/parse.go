@@ -69,8 +69,9 @@ func handleTextMessage(ctx *ext.Context, u *ext.Update) error {
 	logger.Debug("Parsed item from text message", "title", item.Title, "url", item.URL)
 	userID := responsibleUserID(u)
 	markup, err := msgelem.BuildAddSelectStorageKeyboard(storage.GetUserStorages(ctx, userID), tcbdata.Add{
-		TaskType:   tasktype.TaskTypeParseditem,
-		ParsedItem: item,
+		TaskType:        tasktype.TaskTypeParseditem,
+		RequesterUserID: requesterUserID(ctx, userID),
+		ParsedItem:      item,
 	})
 	if err != nil {
 		logger.Errorf("Failed to build storage selection keyboard: %s", err)
@@ -143,5 +144,5 @@ func handleSilentSaveText(ctx *ext.Context, u *ext.Update) error {
 	if p := dirutil.PathFromContext(ctx); p != "" {
 		dirPath = path.Join(p, dirPath)
 	}
-	return shortcut.CreateAndAddParsedTaskWithEdit(ctx, stor, dirPath, item, msg.ID, chatID(u))
+	return shortcut.CreateAndAddParsedTaskWithEdit(ctx, stor, dirPath, item, msg.ID, chatID(u), requesterUserID(ctx, responsibleUserID(u)))
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/blang/semver"
 	"github.com/krau/SaveAny-Bot/common/selfupdate"
 	"github.com/krau/SaveAny-Bot/config"
+	"github.com/krau/SaveAny-Bot/database"
 	"github.com/unvgo/ghselfupdate"
 )
 
@@ -131,6 +132,13 @@ func (s *server) applyUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	if !latest.Version.GT(current) {
 		WriteError(w, http.StatusConflict, "already_latest", "already on latest version")
+		return
+	}
+	// The new binary may migrate the schema on its next boot. Take the
+	// snapshot here, before the binary is replaced: a failed snapshot means the
+	// update must not proceed, because rolling back would then lose data.
+	if _, err := database.SnapshotForUpgrade(r.Context()); err != nil {
+		WriteError(w, http.StatusInternalServerError, "snapshot_failed", err.Error())
 		return
 	}
 	release, err := selfupdate.Update(current)

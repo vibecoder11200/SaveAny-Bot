@@ -263,7 +263,7 @@ func TestTelegramBatchDownloadResumesAfterMockFailure(t *testing.T) {
 		return elems
 	}
 
-	first := batchtfile.NewBatchTGFileTask(taskID, context.Background(), makeElems(1), nil, false, 0)
+	first := batchtfile.NewBatchTGFileTask(taskID, context.Background(), makeElems(1), nil, false, 0, 0)
 	if err := first.Execute(context.Background()); err == nil {
 		t.Fatal("first batch download unexpectedly succeeded")
 	}
@@ -277,7 +277,7 @@ func TestTelegramBatchDownloadResumesAfterMockFailure(t *testing.T) {
 		}
 	}
 
-	second := batchtfile.NewBatchTGFileTask(taskID, context.Background(), makeElems(0), nil, false, 0)
+	second := batchtfile.NewBatchTGFileTask(taskID, context.Background(), makeElems(0), nil, false, 0, 0)
 	if err := second.Execute(context.Background()); err != nil {
 		t.Fatalf("resumed batch failed: %v", err)
 	}

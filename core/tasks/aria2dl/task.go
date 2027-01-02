@@ -17,7 +17,11 @@ type Task struct {
 	// UserID is the users.id of the creating user; 0 (web API) disables
 	// content dedup for this task. Persisted in TaskParams so resume
 	// rebuilds keep the scope.
-	UserID      uint
+	UserID uint
+	// OwnerID is the users.id of the user who requested this task. 0 means
+	// ownerless (created by the API or a legacy row); only the resolved owner
+	// may see those.
+	OwnerID     uint
 	ID          string
 	ctx         context.Context
 	GID         string
@@ -63,6 +67,7 @@ func NewTask(
 	stor storage.Storage,
 	storPath string,
 	progressTracker ProgressTracker,
+	ownerID uint,
 ) *Task {
 	return &Task{
 		ID:          id,
@@ -73,5 +78,14 @@ func NewTask(
 		Storage:     stor,
 		StorPath:    storPath,
 		Progress:    progressTracker,
+		OwnerID:     ownerID,
 	}
 }
+
+// OwnerUserID implements core.OwnerInfo.
+func (t *Task) OwnerUserID() uint { return t.OwnerID }
+
+// DedupScope reports the users.id that scopes content dedup for this task. It
+// is deliberately separate from OwnerID: ownership decides who may see or
+// cancel the task, the dedup scope decides which ledger partition it writes to.
+func (t *Task) DedupScope() uint { return t.UserID }

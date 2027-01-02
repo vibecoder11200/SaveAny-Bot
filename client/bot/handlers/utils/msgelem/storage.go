@@ -38,6 +38,8 @@ func BuildAddSelectStorageKeyboard(stors []storage.Storage, adddata tcbdata.Add)
 	for _, st := range stors {
 		data := tcbdata.Add{
 			TaskType:          taskType,
+			RequesterUserID:   adddata.RequesterUserID,
+			RequesterChatID:   adddata.RequesterChatID,
 			SelectedStorageID: storage.ID(st),
 			SelectedDirPath:   adddata.SelectedDirPath,
 			ConflictStrategy:  adddata.ConflictStrategy,
@@ -81,7 +83,7 @@ func BuildAddSelectStorageKeyboard(stors []storage.Storage, adddata tcbdata.Add)
 	return markup, nil
 }
 
-func BuildAddOneSelectStorageMessage(ctx context.Context, stors []storage.Storage, file tfile.TGFileMessage, msgId int) (*tg.MessagesEditMessageRequest, error) {
+func BuildAddOneSelectStorageMessage(ctx context.Context, stors []storage.Storage, file tfile.TGFileMessage, msgId int, ownerUserID uint) (*tg.MessagesEditMessageRequest, error) {
 	eb := entity.Builder{}
 	var entities []tg.MessageEntityClass
 	text := i18n.T(i18nk.BotMsgTasksInfoAddedToQueueFull, map[string]any{
@@ -98,9 +100,10 @@ func BuildAddOneSelectStorageMessage(ctx context.Context, stors []storage.Storag
 		text, entities = eb.Complete()
 	}
 	markup, err := BuildAddSelectStorageKeyboard(stors, tcbdata.Add{
-		TaskType: tasktype.TaskTypeTgfiles,
-		Files:    []tfile.TGFileMessage{file},
-		AsBatch:  false,
+		TaskType:        tasktype.TaskTypeTgfiles,
+		RequesterUserID: ownerUserID,
+		Files:           []tfile.TGFileMessage{file},
+		AsBatch:         false,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to build storage keyboard: %w", err)

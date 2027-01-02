@@ -60,6 +60,11 @@ func Init(ctx context.Context, path string) {
 		logger.Warnf("Failed to restrict database permissions: %v", err)
 	}
 	logger.Debug("Database connected")
+	// A schema migration cannot be undone by reinstalling the old binary, so
+	// the copy taken here is the rollback path. Refuse to migrate without it.
+	if err := snapshotBeforeMigration(ctx); err != nil {
+		logger.Fatalf("Refusing to migrate without a database snapshot: %v", err)
+	}
 	if err := migrate(ctx); err != nil {
 		logger.Fatalf("Database migration failed: %v", err)
 	}
@@ -80,6 +85,7 @@ func forkSchemaMissing(ctx context.Context) bool {
 	return !m.HasTable(&SavedFileDedup{}) ||
 		!m.HasTable(&TelegramSavedFile{}) ||
 		!m.HasColumn(&User{}, "MediaFilter") ||
+		!m.HasColumn(&TaskRecord{}, "OwnerUserID") ||
 		!m.HasColumn(&WatchChat{}, "MediaType") ||
 		!m.HasColumn(&WatchChat{}, "StorageID") ||
 		!m.HasColumn(&WatchChat{}, "DirPath") ||
@@ -103,6 +109,12 @@ func EnsureForkSchema(ctx context.Context) error {
 	log.FromContext(ctx).Warn("Database is missing fork schema objects; repairing")
 	if err := Transaction(ctx, forkTables); err != nil {
 		return fmt.Errorf("ensure fork schema: %w", err)
+	}
+	// Repair is only useful if it closed the gap; reporting success on a
+	// database that is still missing columns would hide an unbootable schema
+	// until the first task write.
+	if forkSchemaMissing(ctx) {
+		return fmt.Errorf("fork schema is still incomplete after repair; the database cannot be used safely")
 	}
 	return nil
 }

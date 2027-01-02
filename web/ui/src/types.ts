@@ -38,6 +38,8 @@ export interface TaskItem {
   type: string
   title: string
   status: TaskStatus
+  /** users.id of the requester; 0 marks an ownerless task (API, upload). */
+  owner_user_id: number
   storage_id: number
   storage_name: string
   path: string

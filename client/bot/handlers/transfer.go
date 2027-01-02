@@ -141,6 +141,7 @@ func handleTransferCmd(ctx *ext.Context, update *ext.Update) error {
 
 	markup, err := msgelem.BuildAddSelectStorageKeyboard(storage.GetUserStorages(ctx, userID), tcbdata.Add{
 		TaskType:                tasktype.TaskTypeTransfer,
+		RequesterUserID:         requesterUserID(ctx, userID),
 		TransferSourceStorageID: storage.ID(sourceStorage),
 		TransferSourcePath:      sourcePath,
 		TransferFiles:           filePaths,
@@ -166,7 +167,7 @@ func handleTransferCmd(ctx *ext.Context, update *ext.Update) error {
 	return dispatcher.EndGroups
 }
 
-func handleTransferCallback(ctx *ext.Context, userID, chatID int64, targetStorage storage.Storage, dirPath string, data tcbdata.Add, msgID int) error {
+func handleTransferCallback(ctx *ext.Context, userID, chatID int64, targetStorage storage.Storage, dirPath string, data tcbdata.Add, msgID int, ownerID uint) error {
 	logger := log.FromContext(ctx)
 
 	sourceStorage, err := storage.GetStorageByUserIDAndID(ctx, userID, data.TransferSourceStorageID)
@@ -251,6 +252,7 @@ func handleTransferCallback(ctx *ext.Context, userID, chatID int64, targetStorag
 		elems,
 		transfer.NewProgressTracker(msgID, chatID),
 		true, // IgnoreErrors
+		ownerID,
 	)
 	task.UserID = shortcut.DedupUserIDForChat(ctx, chatID)
 

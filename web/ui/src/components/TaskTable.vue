@@ -69,6 +69,7 @@ function progressText(task: TaskItem): string {
           <th>{{ t('tasks.table.status') }}</th>
           <th>{{ t('tasks.table.storagePath') }}</th>
           <th>{{ t('tasks.table.progress') }}</th>
+          <th>{{ t('tasks.table.owner') }}</th>
           <th>{{ t('tasks.table.createdAt') }}</th>
           <th>{{ t('tasks.table.actions') }}</th>
         </tr>
@@ -106,6 +107,9 @@ function progressText(task: TaskItem): string {
               <div class="progress-bar" :style="{ width: `${progressPercent(task)}%` }"></div>
             </div>
             <div class="task-cell-meta">{{ progressText(task) }}</div>
+          </td>
+          <td class="muted">
+            {{ task.owner_user_id ? `#${task.owner_user_id}` : t('tasks.table.ownerless') }}
           </td>
           <td class="muted" style="white-space: nowrap">{{ formatDateTime(task.created_at) }}</td>
           <td>
@@ -154,7 +158,7 @@ function progressText(task: TaskItem): string {
           </td>
         </tr>
         <tr v-if="tasks.length === 0">
-          <td colspan="6" class="empty">
+          <td colspan="7" class="empty">
             <span class="empty-icon"><AppIcon name="inbox" :size="17" /></span>
             <strong>{{ emptyText || t('tasks.empty') }}</strong>
           </td>

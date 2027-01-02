@@ -38,8 +38,8 @@ func (t *Task) Execute(ctx context.Context) (err error) {
 	// Overwrite (conflict strategy) means the user asked for a fresh copy:
 	// dedup still hashes and records below, but never skips.
 	overwrite, _ := t.Ctx.Value(ctxkey.OverwriteExisting).(bool)
-	if t.UserID > 0 && !overwrite {
-		if fid := t.File.FileUniqueID(); fid != "" && database.DedupHasFileID(ctx, t.UserID, storageID, fid) {
+	if t.DedupScope() > 0 && !overwrite {
+		if fid := t.File.FileUniqueID(); fid != "" && database.DedupHasFileID(ctx, t.DedupScope(), storageID, fid) {
 			logger.Infof("dedup skip (file-id %s): already saved to storage %d, path %s", fid, storageID, t.Path)
 			t.skippedDedup = true
 			if t.Progress != nil {
@@ -113,7 +113,7 @@ func (t *Task) Execute(ctx context.Context) (err error) {
 	// N/A-by-design for stream mode: streamed uploads have no completed
 	// local cache file to hash.
 	if !overwrite {
-		dedupSkip, hash := database.DedupSkipByHash(ctx, logger, t.UserID, storageID, t.localPath, t.Path)
+		dedupSkip, hash := database.DedupSkipByHash(ctx, logger, t.DedupScope(), storageID, t.localPath, t.Path)
 		if dedupSkip {
 			t.skippedDedup = true
 			// The upload is dropped, so the full downloaded payload and its
@@ -196,11 +196,11 @@ func (t *Task) Execute(ctx context.Context) (err error) {
 // ledger (both plain and stream paths); overwrite still records — the
 // content is there either way.
 func (t *Task) recordDedupAfterUpload(ctx context.Context, logger *log.Logger, storageID uint) {
-	if t.UserID == 0 || storageID == 0 {
+	if t.DedupScope() == 0 || storageID == 0 {
 		return
 	}
 	srcChat, srcMsg := tgutil.SourceFromTGFile(t.File)
-	database.RecordDedupAfterUploadWithSource(ctx, logger, t.UserID, storageID,
+	database.RecordDedupAfterUploadWithSource(ctx, logger, t.DedupScope(), storageID,
 		t.File.FileUniqueID(), t.uploadHash, t.File.Size(), t.Path, srcChat, srcMsg)
 }
 
@@ -246,7 +246,7 @@ func (t *Task) tryResend(ctx context.Context, logger *log.Logger) (handled bool,
 		// A resend records the file id with an empty content hash — the
 		// bytes never touched this disk. Recording is idempotent against the
 		// partial unique indexes.
-		tgutil.RecordResendDedup(ctx, logger, t.UserID, storage.ID(t.Storage), t.File, t.Path)
+		tgutil.RecordResendDedup(ctx, logger, t.DedupScope(), storage.ID(t.Storage), t.File, t.Path)
 		return true, nil
 	}
 	if tgutil.ResendCanFallback(rerr) {

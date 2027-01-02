@@ -204,7 +204,7 @@ func (t *Task) transferFile(ctx context.Context, filePath string) error {
 	// Hash-only dedup: identical bytes under any name are dropped before the
 	// upload; a miss still records the hash after the save.
 	storageID := storage.ID(t.Storage)
-	skip, uploadHash := database.DedupSkipByHash(ctx, logger, t.UserID, storageID, filePath, destPath)
+	skip, uploadHash := database.DedupSkipByHash(ctx, logger, t.DedupScope(), storageID, filePath, destPath)
 	if skip {
 		logger.Infof("dedup skip: %s already saved", fileName)
 		return nil
@@ -212,7 +212,7 @@ func (t *Task) transferFile(ctx context.Context, filePath string) error {
 	if err := t.Storage.Save(ctx, f, destPath); err != nil {
 		return fmt.Errorf("failed to save file %s to storage: %w", fileName, err)
 	}
-	database.RecordDedupAfterUpload(ctx, logger, t.UserID, storageID, "", uploadHash, fileInfo.Size(), destPath)
+	database.RecordDedupAfterUpload(ctx, logger, t.DedupScope(), storageID, "", uploadHash, fileInfo.Size(), destPath)
 
 	logger.Infof("Successfully transferred file %s", fileName)
 	return nil

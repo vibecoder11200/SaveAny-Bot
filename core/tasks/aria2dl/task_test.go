@@ -76,6 +76,7 @@ func TestTaskCreation(t *testing.T) {
 		mockStor,
 		"/test/path",
 		mockProg,
+		0,
 	)
 
 	if task.ID != "test-task-id" {
@@ -113,6 +114,7 @@ func TestProgressTracker(t *testing.T) {
 		mockStor,
 		"/test/path",
 		mockProg,
+		0,
 	)
 
 	mockProg.OnStart(ctx, task)
@@ -154,6 +156,7 @@ func TestTaskTitle(t *testing.T) {
 		mockStor,
 		"/test/path",
 		nil,
+		0,
 	)
 
 	title := task.Title()
@@ -190,6 +193,7 @@ func TestContextCancellation(t *testing.T) {
 		mockStor,
 		"/test/path",
 		mockProg,
+		0,
 	)
 
 	if task.ctx.Err() != nil {

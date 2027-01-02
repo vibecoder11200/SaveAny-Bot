@@ -259,13 +259,13 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 	}
 
 	if err := migrate(ctx); err != nil {
-		t.Fatalf("migrate to v3: %v", err)
+		t.Fatalf("migrate to the current schema: %v", err)
 	}
 
 	assertColumnExists(t, ctx, "users", "merge_forward")
 	var version int
-	if err := db.WithContext(ctx).Raw("SELECT COALESCE(MAX(version), 0) FROM schema_migrations").Scan(&version).Error; err != nil || version != 3 {
-		t.Errorf("schema version after upgrade = %d (err=%v), want 3", version, err)
+	if err := db.WithContext(ctx).Raw("SELECT COALESCE(MAX(version), 0) FROM schema_migrations").Scan(&version).Error; err != nil || version != CurrentSchemaVersion {
+		t.Errorf("schema version after upgrade = %d (err=%v), want %d", version, err, CurrentSchemaVersion)
 	}
 	got, err := GetUserByChatID(ctx, 4242)
 	if err != nil {
@@ -301,8 +301,8 @@ func (upstreamUserV110) TableName() string { return "users" }
 // and the full unique index the fork later replaces with a partial one.
 type upstreamWatchChatV110 struct {
 	gorm.Model
-	UserID        uint   `gorm:"uniqueIndex:idx_watch_user_chat"`
-	ChatID        int64  `gorm:"uniqueIndex:idx_watch_user_chat"`
+	UserID        uint  `gorm:"uniqueIndex:idx_watch_user_chat"`
+	ChatID        int64 `gorm:"uniqueIndex:idx_watch_user_chat"`
 	MessageFilter string
 }
 

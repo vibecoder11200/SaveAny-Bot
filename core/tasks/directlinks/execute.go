@@ -177,7 +177,7 @@ func (t *Task) processLink(ctx context.Context, file *File) error {
 		// saves of the same content skip.
 		storageID := storage.ID(t.Storage)
 		destPath := filepath.Join(t.StorPath, file.Name)
-		if skip, hash := database.DedupSkipByHash(ctx, logger, t.UserID, storageID, cacheFile.Name(), destPath); skip {
+		if skip, hash := database.DedupSkipByHash(ctx, logger, t.DedupScope(), storageID, cacheFile.Name(), destPath); skip {
 			return nil
 		} else if hash != "" {
 			file.uploadHash = hash
@@ -185,7 +185,7 @@ func (t *Task) processLink(ctx context.Context, file *File) error {
 		if err := t.Storage.Save(ctx, cacheFile, destPath); err != nil {
 			return err
 		}
-		database.RecordDedupAfterUpload(ctx, logger, t.UserID, storageID, "", file.uploadHash, file.Size, destPath)
+		database.RecordDedupAfterUpload(ctx, logger, t.DedupScope(), storageID, "", file.uploadHash, file.Size, destPath)
 		return nil
 	}, retry.RetryTimes(uint(config.C().Retry)), retry.Context(ctx))
 	if ctx.Err() != nil {

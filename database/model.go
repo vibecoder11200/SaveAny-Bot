@@ -137,10 +137,14 @@ type BotWorker struct {
 }
 
 type TaskRecord struct {
-	ID            uint   `gorm:"primaryKey"`
-	TaskID        string `gorm:"uniqueIndex;size:64;not null"`
-	Type          string `gorm:"size:32;not null"`
-	Title         string
+	ID     uint   `gorm:"primaryKey"`
+	TaskID string `gorm:"uniqueIndex;size:64;not null"`
+	Type   string `gorm:"size:32;not null"`
+	Title  string
+	// OwnerUserID is the users.id of the user who requested the task; 0 means
+	// ownerless (API key, upload, or a row created before ownership existed).
+	// It is indexed because every /tasks listing filters on it.
+	OwnerUserID   uint   `gorm:"index"`
 	Status        string `gorm:"size:16;index;not null"`
 	StorageName   string
 	StorageID     uint
@@ -187,8 +191,11 @@ type WebSession struct {
 type TaskFilter struct {
 	Status string
 	Type   string
-	Limit  int
-	Offset int
+	// OwnerUserID filters by requester when set: a nil pointer lists every
+	// owner, while a pointer to 0 selects ownerless rows.
+	OwnerUserID *uint
+	Limit       int
+	Offset      int
 }
 
 // TaskItemMetadata stores the normalized Telegram message metadata for one

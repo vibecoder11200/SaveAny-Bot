@@ -29,7 +29,7 @@ import (
 	"github.com/rs/xid"
 )
 
-func CreateAndAddTGFileTaskWithEdit(ctx *ext.Context, userID, chatID int64, stor storage.Storage, dirPath string, file tfile.TGFileMessage, trackMsgID int, conflictStrategy ...string) error {
+func CreateAndAddTGFileTaskWithEdit(ctx *ext.Context, userID, chatID int64, stor storage.Storage, dirPath string, file tfile.TGFileMessage, trackMsgID int, ownerID uint, conflictStrategy ...string) error {
 	logger := log.FromContext(ctx)
 	strategy := selectedConflictStrategy(conflictStrategy)
 	user, err := database.GetUserByChatID(ctx, userID)
@@ -94,7 +94,7 @@ startCreateTask:
 		tftask.NewProgressTrack(
 			trackMsgID,
 			chatID),
-		user.ID)
+		user.ID, ownerID)
 	if err != nil {
 		logger.Errorf("create task failed: %s", err)
 		ctx.EditMessage(chatID, &tg.MessagesEditMessageRequest{
@@ -130,13 +130,13 @@ type BatchTaskOptions struct {
 	MergeBatch       bool
 }
 
-func CreateAndAddBatchTGFileTaskWithEdit(ctx *ext.Context, userID, chatID int64, stor storage.Storage, dirPath string, files []tfile.TGFileMessage, trackMsgID int, conflictStrategy ...string) error {
+func CreateAndAddBatchTGFileTaskWithEdit(ctx *ext.Context, userID, chatID int64, stor storage.Storage, dirPath string, files []tfile.TGFileMessage, trackMsgID int, ownerID uint, conflictStrategy ...string) error {
 	return CreateAndAddBatchTGFileTaskWithOptions(ctx, userID, chatID, stor, dirPath, files, trackMsgID, BatchTaskOptions{
 		ConflictStrategy: selectedConflictStrategy(conflictStrategy),
-	})
+	}, ownerID)
 }
 
-func CreateAndAddBatchTGFileTaskWithOptions(ctx *ext.Context, userID, chatID int64, stor storage.Storage, dirPath string, files []tfile.TGFileMessage, trackMsgID int, opts BatchTaskOptions) error {
+func CreateAndAddBatchTGFileTaskWithOptions(ctx *ext.Context, userID, chatID int64, stor storage.Storage, dirPath string, files []tfile.TGFileMessage, trackMsgID int, opts BatchTaskOptions, ownerID uint) error {
 	logger := log.FromContext(ctx)
 	strategy := opts.ConflictStrategy
 	mergeBatch := opts.MergeBatch && len(files) > 1
@@ -359,7 +359,7 @@ func CreateAndAddBatchTGFileTaskWithOptions(ctx *ext.Context, userID, chatID int
 		return dispatcher.EndGroups
 	}
 	taskid := xid.New().String()
-	task := batchtfile.NewBatchTGFileTask(taskid, injectCtx, elems, batchtfile.NewProgressTrackerWithSkipped(trackMsgID, chatID, skipped), true, user.ID)
+	task := batchtfile.NewBatchTGFileTask(taskid, injectCtx, elems, batchtfile.NewProgressTrackerWithSkipped(trackMsgID, chatID, skipped), true, user.ID, ownerID)
 	if err := core.AddTask(injectCtx, task); err != nil {
 		logger.Errorf("Failed to add batch task: %s", err)
 		ctx.EditMessage(chatID, &tg.MessagesEditMessageRequest{

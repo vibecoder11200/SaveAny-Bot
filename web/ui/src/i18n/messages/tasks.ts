@@ -6,6 +6,8 @@ export const zhHans = {
     filters: {
       status: '状态',
       type: '类型',
+      owner: '所有者',
+      ownerPlaceholder: '用户 ID（0 = 无所有者）',
       allStatuses: '全部状态',
       allTypes: '全部类型',
     },
@@ -20,6 +22,8 @@ export const zhHans = {
     table: {
       task: '任务',
       status: '状态',
+      owner: '所有者',
+      ownerless: '无所有者',
       storagePath: '存储 / 路径',
       progress: '进度',
       createdAt: '创建时间',
@@ -196,6 +200,8 @@ export const en = {
     filters: {
       status: 'Status',
       type: 'Type',
+      owner: 'Owner',
+      ownerPlaceholder: 'User ID (0 = ownerless)',
       allStatuses: 'All statuses',
       allTypes: 'All types',
     },
@@ -210,6 +216,8 @@ export const en = {
     table: {
       task: 'Task',
       status: 'Status',
+      owner: 'Owner',
+      ownerless: 'Ownerless',
       storagePath: 'Storage / path',
       progress: 'Progress',
       createdAt: 'Created',

@@ -1,7 +1,7 @@
 ---
 phase: 4
 title: "Task Ownership"
-status: pending
+status: done
 priority: P1
 effort: "4d"
 dependencies: [1]
@@ -61,14 +61,14 @@ cd web/ui && node node_modules/vue-tsc/bin/vue-tsc.js --noEmit
 
 ## Acceptance Criteria
 
-- [ ] User A's tasks are invisible to B in all `/tasks` views; the resolved owner sees all.
-- [ ] A group prompt clicked by a different whitelisted user is rejected and the task (if created) belongs to the requester.
-- [ ] Cancel/retry on a foreign task fails generically; positions stay truthful.
-- [ ] Resume and retry preserve `owner_user_id`; legacy rows (0) are owner-only.
-- [ ] API `?owner_user_id=` distinguishes omitted from `=0`; responses include the field.
-- [ ] Schema 3→4 adds the column; a DB stamped 4 without it is repaired or boot fails with an actionable error.
-- [ ] A pre-migration snapshot exists before any schema change; the updater refuses to proceed without it.
-- [ ] Tests cover `users.id != chat_id` so the owner mapping cannot compare ID spaces.
+- [x] User A's tasks are invisible to B in all `/tasks` views; the resolved owner sees all.
+- [x] A group prompt clicked by a different whitelisted user is rejected and the task (if created) belongs to the requester.
+- [x] Cancel/retry on a foreign task fails generically; positions stay truthful.
+- [x] Resume and retry preserve `owner_user_id`; legacy rows (0) are owner-only.
+- [x] API `?owner_user_id=` distinguishes omitted from `=0`; responses include the field.
+- [x] Schema 3→4 adds the column; a DB stamped 4 without it is repaired or boot fails with an actionable error.
+- [x] A pre-migration snapshot exists before any schema change; the updater refuses to proceed without it.
+- [x] Tests cover `users.id != chat_id` so the owner mapping cannot compare ID spaces.
 
 ## Risks & Rollback
 
@@ -76,3 +76,56 @@ cd web/ui && node node_modules/vue-tsc/bin/vue-tsc.js --noEmit
 - Ownerless rows are visible only to the resolved owner; with a disabled owner none are visible — documented.
 - Schema 4 is unbootable on fork.2; the automatic snapshot is the rollback path, rehearsed in phase 7.
 - Rollback: restore the pre-migration snapshot and fork.2; reverting code alone is not sufficient after migration.
+
+## Progress — 2027-01-02
+
+- Tasks 1, 11 — Schema 4 adds `task_records.owner_user_id` with an index;
+  `TaskFilter.OwnerUserID` is a pointer so a nil filter lists every owner and a
+  pointer to zero selects ownerless rows. `TaskRecord` joined `forkTables`, so
+  `EnsureForkSchema` repairs a database stamped 4 without the column and now
+  returns an error when the repair cannot converge. `database/snapshot.go`
+  writes `<db>.pre-v<N>` with `VACUUM INTO`, verifies it through a separate
+  connection with `PRAGMA integrity_check`, reuses an intact earlier snapshot,
+  and `database.Init` aborts when a pending migration has no snapshot.
+- Task 2 — `queue.Task.OwnerID` and `queue.TaskInfo.OwnerID` travel through both
+  enumerations, and `queue.Owner(taskID)` answers the cancel path.
+- Tasks 3, 4 — `core.OwnerInfo` sits beside `DestinationInfo`/`ParamSource`;
+  `AddTaskWithSource` writes the record and the queue entry, `EnqueueExisting`
+  takes the resuming record's owner. The owner is a constructor parameter in all
+  eight task types, so the compiler enumerates every producer; `UserID` stays
+  the dedup scope behind a `DedupScope()` accessor, and `localupload` remains
+  ownerless.
+- Task 5 — `tcbdata.Add` records the requester in `users.id` space; the storage
+  prompt copies it into every button, and `callbackOwner` rejects a click from
+  anyone else while attributing legacy prompts to the clicker.
+- Tasks 6, 7 — Producers resolve the sender once per update
+  (`requesterUserID(ctx, responsibleUserID(update))`), `resolveOwnerUserID`
+  maps the configured owner chat to `users.id` and caches the keyed result only
+  on success, so an owner row created after the first lookup starts working
+  without a restart.
+- Tasks 8, 10 — `taskListScope` keeps running and queued views to the viewer's
+  own rows while numbering by global queue slot first, and the owner sees every
+  row including ownerless ones. Failed and partial lists use
+  `TaskFilter.OwnerUserID`. Cancel and retry authorize against the recorded
+  owner; resume and retry carry `record.OwnerUserID` forward.
+- Task 9 — `TaskInfoResponse.OwnerUserID` (`owner_user_id`) is returned by the
+  record listing and `GET /api/v1/tasks` parses the query parameter by presence,
+  answering 400 for a non-numeric value. Cancel, retry and delete stay
+  admin-global; both languages of `usage/api.md` and `usage/_index.md` document
+  the filter as a view rather than an authorization boundary.
+- Task 12 — The task table shows an owner column and the view filters by owner
+  number, with en/zh message keys.
+
+Tests added: `pkg/queue/queue_test.go` (`TestOwnerTravelsWithTheTask`),
+`database/task_owner_test.go` (owner filter, 3→4 migration with a verified
+`saveany.db.pre-v3` snapshot, repair convergence, snapshot reuse),
+`api/tasks_test.go` (presence semantics and the 400), and
+`client/bot/handlers/task_owner_test.go` (requester versus clicker, list scope,
+`users.id != chat_id` mapping, late-created owner row, foreign and ownerless
+denial).
+
+Verification: `go build ./...`, `go build -tags=no_jsparser ./...`, `go vet
+./...`, `go test -count=1 ./...` and `vue-tsc --noEmit` are green. Not verified
+here: `go test -race` cannot link in this environment, the e2e suite needs live
+Telegram credentials, and the bot flows were exercised through unit tests rather
+than a running client.

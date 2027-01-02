@@ -360,8 +360,20 @@ export const workersApi = {
 }
 
 export const tasksApi = {
-  list(params: { status?: string; type?: string; limit?: number; offset?: number }) {
-    return request<TaskListResponse>(`/tasks${query(params)}`)
+  list(params: {
+    status?: string
+    type?: string
+    ownerUserId?: number
+    limit?: number
+    offset?: number
+  }) {
+    const { ownerUserId, ...rest } = params
+    const queryParams: Record<string, string | number | undefined> = { ...rest }
+    // Presence, not truthiness: 0 is a real filter (ownerless tasks).
+    if (ownerUserId !== undefined) {
+      queryParams.owner_user_id = ownerUserId
+    }
+    return request<TaskListResponse>(`/tasks${query(queryParams)}`)
   },
   get(taskId: string) {
     return request<TaskItem>(`/tasks/${encodeURIComponent(taskId)}`)

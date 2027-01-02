@@ -7,6 +7,10 @@ weight: 10
 
 介绍 Save Any Bot 的常用功能与命令操作。如需部署及高级配置，请参阅[配置说明](../deployment/configuration)；其他问题可在 GitHub [Discussions](https://github.com/krau/SaveAny-Bot/discussions) 交流。
 
+## 任务归属
+
+在聊天中创建的任务归属于发起请求的用户，记录的是内部用户 ID（并非 Telegram 聊天 ID）。`/tasks` 只列出你自己的运行中、排队中、失败与部分完成的任务；配置了所有者聊天（`web.owner_chat_id`）时，所有者可以看到全部任务，包括由 API 创建或旧版本未记录归属的无主任务。取消或重试不属于自己的任务会返回通用错误，因此即使从日志中看到任务 ID 也无法操作它。存储选择提示属于发起请求的用户：其他账号点击按钮会被拒绝，创建出的任务归属发起者。
+
 ## Bot 命令
 
 | 命令 | 用途 |

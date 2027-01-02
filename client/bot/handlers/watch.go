@@ -914,7 +914,7 @@ func processWatchSingle(ctx *ext.Context, botCtx *ext.Context, watch *database.W
 	storagePath := path.Join(dirPath, file.Name())
 	injectCtx := tgutil.ExtWithContext(ctx.Context, ctx)
 	taskid := xid.New().String()
-	task, err := coretfile.NewTGFileTask(taskid, injectCtx, file, stor, storagePath, newWatchNotifyProgress(ctx, botCtx, user), user.ID)
+	task, err := coretfile.NewTGFileTask(taskid, injectCtx, file, stor, storagePath, newWatchNotifyProgress(ctx, botCtx, user), user.ID, user.ID)
 	if err != nil {
 		logger.Errorf("create task failed: %s", err)
 		return false
@@ -1048,7 +1048,7 @@ func processWatchMediaGroup(ctx *ext.Context, botCtx *ext.Context, watch *databa
 			// A media group reduced to one member is saved as a plain file
 			// — an album send needs at least two items.
 			elem := elems[0]
-			task, err := coretfile.NewTGFileTask(xid.New().String(), injectCtx, elem.File, stor, path.Join(dirPath, elem.File.Name()), newWatchNotifyProgress(ctx, botCtx, user), user.ID)
+			task, err := coretfile.NewTGFileTask(xid.New().String(), injectCtx, elem.File, stor, path.Join(dirPath, elem.File.Name()), newWatchNotifyProgress(ctx, botCtx, user), user.ID, user.ID)
 			if err != nil {
 				logger.Errorf("create task failed for album file: %s", err)
 			} else if err := core.AddTask(injectCtx, task); err != nil {
@@ -1060,7 +1060,7 @@ func processWatchMediaGroup(ctx *ext.Context, botCtx *ext.Context, watch *databa
 				}
 			}
 		} else {
-			task := batchtfile.NewBatchTGFileTask(xid.New().String(), injectCtx, elems, newBatchWatchNotifyProgress(ctx, botCtx, user, skipped), true, user.ID)
+			task := batchtfile.NewBatchTGFileTask(xid.New().String(), injectCtx, elems, newBatchWatchNotifyProgress(ctx, botCtx, user, skipped), true, user.ID, user.ID)
 			if err := core.AddTask(injectCtx, task); err != nil {
 				logger.Errorf("Failed to add watch album batch task: %s", err)
 			} else {

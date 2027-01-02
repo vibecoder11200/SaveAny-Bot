@@ -121,21 +121,23 @@ func processMediaGroup(ctx *ext.Context, update *ext.Update, key mediaGroupKey) 
 	if stor != nil {
 		// In silent mode
 		dirPath := dirutil.PathFromContext(ctx)
+		ownerID := requesterUserID(ctx, userId)
 		if len(items) == 1 {
-			shortcut.CreateAndAddTGFileTaskWithEdit(ctx, userId, key.chatID, stor, dirPath, items[0], msg.ID)
+			shortcut.CreateAndAddTGFileTaskWithEdit(ctx, userId, key.chatID, stor, dirPath, items[0], msg.ID, ownerID)
 			return
 		}
 		shortcut.CreateAndAddBatchTGFileTaskWithOptions(ctx, userId, key.chatID, stor, dirPath, items, msg.ID, shortcut.BatchTaskOptions{
 			MergeBatch: merged,
-		})
+		}, ownerID)
 		return
 	}
 
 	stors := storage.GetUserStorages(ctx, userId)
 	markup, err := msgelem.BuildAddSelectStorageKeyboard(stors, tcbdata.Add{
-		Files:      items,
-		AsBatch:    len(items) > 1,
-		MergeBatch: merged && len(items) > 1,
+		RequesterUserID: requesterUserID(ctx, userId),
+		Files:           items,
+		AsBatch:         len(items) > 1,
+		MergeBatch:      merged && len(items) > 1,
 	})
 	if err != nil {
 		logger.Errorf("Failed to build storage selection keyboard: %s", err)

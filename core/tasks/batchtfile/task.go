@@ -55,7 +55,11 @@ type Task struct {
 	// UserID is the users.id of the creating user; 0 (web API) disables
 	// content dedup for this task. Persisted in TaskParams so resume
 	// rebuilds keep the scope.
-	UserID          uint
+	UserID uint
+	// OwnerID is the users.id of the user who requested this task. 0 means
+	// ownerless (created by the API or a legacy row); only the resolved owner
+	// may see those.
+	OwnerID         uint
 	downloaded      atomic.Int64
 	totalSize       int64
 	uploadTotalSize atomic.Int64
@@ -153,6 +157,7 @@ func NewBatchTGFileTask(
 	progress ProgressTracker,
 	ignoreErrors bool,
 	userID uint,
+	ownerID uint,
 ) *Task {
 	itemStates, itemIndex := newItemProgressStates(files)
 	task := &Task{
@@ -161,6 +166,7 @@ func NewBatchTGFileTask(
 		elems:      files,
 		Progress:   progress,
 		UserID:     userID,
+		OwnerID:    ownerID,
 		downloaded: atomic.Int64{},
 		totalSize: func() int64 {
 			var total int64
@@ -231,3 +237,11 @@ func (e *TaskElement) executionGroupKey() string {
 	}
 	return e.metadataGroupKey
 }
+
+// OwnerUserID implements core.OwnerInfo.
+func (t *Task) OwnerUserID() uint { return t.OwnerID }
+
+// DedupScope reports the users.id that scopes content dedup for this task. It
+// is deliberately separate from OwnerID: ownership decides who may see or
+// cancel the task, the dedup scope decides which ledger partition it writes to.
+func (t *Task) DedupScope() uint { return t.UserID }

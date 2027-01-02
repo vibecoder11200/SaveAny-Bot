@@ -177,3 +177,39 @@ func TestConcurrencySafety(t *testing.T) {
 	})
 	wg.Wait()
 }
+
+// The queue carries the requester so listings can be scoped without another
+// database round trip.
+func TestOwnerTravelsWithTheTask(t *testing.T) {
+	q := queue.NewTaskQueue[int]()
+	queued := newTask("owned-queued")
+	queued.OwnerID = 7
+	if err := q.Add(queued); err != nil {
+		t.Fatal(err)
+	}
+	running := newTask("owned-running")
+	running.OwnerID = 9
+	if err := q.Add(running); err != nil {
+		t.Fatal(err)
+	}
+
+	if infos := q.QueuedTasks(); len(infos) != 2 || infos[0].OwnerID != 7 || infos[1].OwnerID != 9 {
+		t.Fatalf("queued owners = %+v, want 7 then 9", infos)
+	}
+	got, err := q.Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.OwnerID != 7 {
+		t.Fatalf("dequeued owner = %d, want 7", got.OwnerID)
+	}
+	if infos := q.RunningTasks(); len(infos) != 1 || infos[0].OwnerID != 7 {
+		t.Fatalf("running owners = %+v, want one task owned by 7", infos)
+	}
+	if owner, ok := q.Owner("owned-running"); !ok || owner != 9 {
+		t.Fatalf("Owner(queued) = (%d, %v), want (9, true)", owner, ok)
+	}
+	if owner, ok := q.Owner("missing"); ok || owner != 0 {
+		t.Fatalf("Owner(missing) = (%d, %v), want (0, false)", owner, ok)
+	}
+}

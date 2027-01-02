@@ -14,12 +14,12 @@ import (
 	"github.com/krau/SaveAny-Bot/config"
 	storcfg "github.com/krau/SaveAny-Bot/config/storage"
 	"github.com/krau/SaveAny-Bot/core"
-	"github.com/krau/SaveAny-Bot/storage"
 	"github.com/krau/SaveAny-Bot/database"
 	storenum "github.com/krau/SaveAny-Bot/pkg/enums/storage"
 	"github.com/krau/SaveAny-Bot/pkg/rule"
 	"github.com/krau/SaveAny-Bot/pkg/taskspec"
 	"github.com/krau/SaveAny-Bot/pkg/tfile"
+	"github.com/krau/SaveAny-Bot/storage"
 	"github.com/krau/mygotg/dispatcher"
 	"github.com/krau/mygotg/ext"
 	tgstorage "github.com/krau/mygotg/storage"
@@ -114,7 +114,7 @@ func TestCreateAndAddTGFileTaskSkipsLiteralNewForAlbum(t *testing.T) {
 
 	ctx := newTestExtContext(t, userID)
 	file := makeTestTGFile(t, ctx.Raw, 101, 9001, "photo.jpg")
-	if err := CreateAndAddTGFileTaskWithEdit(ctx, userID, userID, &stubStorage{name: "local"}, "inbox", file, 2); err != dispatcher.EndGroups {
+	if err := CreateAndAddTGFileTaskWithEdit(ctx, userID, userID, &stubStorage{name: "local"}, "inbox", file, 2, 0); err != dispatcher.EndGroups {
 		t.Fatalf("CreateAndAddTGFileTaskWithEdit: %v", err)
 	}
 
@@ -167,7 +167,7 @@ func TestCreateAndAddBatchTGFileTaskKeepsUngroupedFilesOnNewForAlbum(t *testing.
 		makeTestTGFile(t, ctx.Raw, 202, 8888, "b.jpg"),
 		makeTestTGFile(t, ctx.Raw, 203, 0, "solo.mp4"),
 	}
-	if err := CreateAndAddBatchTGFileTaskWithEdit(ctx, userID, userID, &stubStorage{name: "local"}, "inbox", files, 2); err != dispatcher.EndGroups {
+	if err := CreateAndAddBatchTGFileTaskWithEdit(ctx, userID, userID, &stubStorage{name: "local"}, "inbox", files, 2, 0); err != dispatcher.EndGroups {
 		t.Fatalf("CreateAndAddBatchTGFileTaskWithEdit: %v", err)
 	}
 
@@ -240,7 +240,7 @@ func TestCreateAndAddMergedBatchCombinesAlbumAndVideoIntoOneFolder(t *testing.T)
 	}
 	if err := CreateAndAddBatchTGFileTaskWithOptions(ctx, userID, userID, &stubStorage{name: "local"}, "inbox", files, 2, BatchTaskOptions{
 		MergeBatch: true,
-	}); err != dispatcher.EndGroups {
+	}, 0); err != dispatcher.EndGroups {
 		t.Fatalf("CreateAndAddBatchTGFileTaskWithOptions: %v", err)
 	}
 
@@ -297,7 +297,7 @@ func TestCreateAndAddMergedBatchWithoutRulesCreatesSharedFolder(t *testing.T) {
 	}
 	if err := CreateAndAddBatchTGFileTaskWithOptions(ctx, userID, userID, &stubStorage{name: "local"}, "inbox", files, 2, BatchTaskOptions{
 		MergeBatch: true,
-	}); err != dispatcher.EndGroups {
+	}, 0); err != dispatcher.EndGroups {
 		t.Fatalf("CreateAndAddBatchTGFileTaskWithOptions: %v", err)
 	}
 
@@ -339,10 +339,10 @@ type dedupStorageConfig struct {
 	name string
 }
 
-func (c dedupStorageConfig) Validate() error            { return nil }
-func (c dedupStorageConfig) GetID() uint                { return c.id }
+func (c dedupStorageConfig) Validate() error               { return nil }
+func (c dedupStorageConfig) GetID() uint                   { return c.id }
 func (c dedupStorageConfig) GetType() storenum.StorageType { return storenum.Local }
-func (c dedupStorageConfig) GetName() string            { return c.name }
+func (c dedupStorageConfig) GetName() string               { return c.name }
 
 func TestCreateAndAddMergedBatchSkipsDedupedFile(t *testing.T) {
 	const userID = 46
@@ -384,7 +384,7 @@ func TestCreateAndAddMergedBatchSkipsDedupedFile(t *testing.T) {
 	}
 	if err := CreateAndAddBatchTGFileTaskWithOptions(ctx, userID, userID, stor, "inbox", files, 2, BatchTaskOptions{
 		MergeBatch: true,
-	}); err != dispatcher.EndGroups {
+	}, 0); err != dispatcher.EndGroups {
 		t.Fatalf("CreateAndAddBatchTGFileTaskWithOptions: %v", err)
 	}
 

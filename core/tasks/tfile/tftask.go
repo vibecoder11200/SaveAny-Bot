@@ -29,7 +29,11 @@ type Task struct {
 	// UserID is the users.id of the creating user; 0 (web API) disables
 	// content dedup for this task. Persisted in TaskParams so resume
 	// rebuilds keep the scope.
-	UserID          uint
+	UserID uint
+	// OwnerID is the users.id of the user who requested this task. 0 means
+	// ownerless (created by the API or a legacy row); only the resolved owner
+	// may see those.
+	OwnerID         uint
 	stream          bool
 	localPath       string
 	execErr         error
@@ -64,6 +68,7 @@ func NewTGFileTask(
 	path string,
 	progress ProgressTracker,
 	userID uint,
+	ownerID uint,
 ) (*Task, error) {
 	metaJSON, metaVersion := buildFileMetadata(ctx, file)
 	_, ok := stor.(storage.StorageCannotStream)
@@ -81,6 +86,7 @@ func NewTGFileTask(
 			Path:            path,
 			Progress:        progress,
 			UserID:          userID,
+			OwnerID:         ownerID,
 			localPath:       cachePath,
 			metadataJSON:    metaJSON,
 			metadataVersion: metaVersion,
@@ -96,6 +102,7 @@ func NewTGFileTask(
 		Path:            path,
 		Progress:        progress,
 		UserID:          userID,
+		OwnerID:         ownerID,
 		stream:          true,
 		metadataJSON:    metaJSON,
 		metadataVersion: metaVersion,
@@ -127,3 +134,11 @@ func (t *Task) saveMetadataSidecar(ctx context.Context, actualPath string) {
 		log.FromContext(ctx).Warnf("Failed to save metadata sidecar for %s: %v", actualPath, err)
 	}
 }
+
+// OwnerUserID implements core.OwnerInfo.
+func (t *Task) OwnerUserID() uint { return t.OwnerID }
+
+// DedupScope reports the users.id that scopes content dedup for this task. It
+// is deliberately separate from OwnerID: ownership decides who may see or
+// cancel the task, the dedup scope decides which ledger partition it writes to.
+func (t *Task) DedupScope() uint { return t.UserID }

@@ -130,7 +130,7 @@ func (t *Task) processElement(ctx context.Context, elem TaskElement) error {
 		// there like any other, so identical content already on the target
 		// skips the copy.
 		targetID := storage.ID(elem.TargetStorage)
-		skip, uploadHash := database.DedupSkipByHash(ctx, logger, t.UserID, targetID, tempFile.Name(), storagePath)
+		skip, uploadHash := database.DedupSkipByHash(ctx, logger, t.DedupScope(), targetID, tempFile.Name(), storagePath)
 		if skip {
 			logger.Infof("dedup skip: %s already saved", elem.FileInfo.Name)
 		} else {
@@ -139,7 +139,7 @@ func (t *Task) processElement(ctx context.Context, elem TaskElement) error {
 			if err != nil {
 				return fmt.Errorf("failed to upload file to storage: %w", err)
 			}
-			database.RecordDedupAfterUpload(ctx, logger, t.UserID, targetID, "", uploadHash, size, savedPath)
+			database.RecordDedupAfterUpload(ctx, logger, t.DedupScope(), targetID, "", uploadHash, size, savedPath)
 		}
 	}
 

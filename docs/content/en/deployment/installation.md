@@ -169,3 +169,18 @@ docker compose up -d
 ```
 
 Back up `data/` before updating and keep the Docker volume.
+
+### Database snapshots
+
+A release that changes the database schema copies the live database first and
+verifies the copy with SQLite's integrity check; a start that cannot write or
+verify the copy refuses to migrate. The snapshot sits next to the live file and
+is named after the schema it was taken from, so `data/saveany.db` migrated from
+schema 3 leaves `data/saveany.db.pre-v3`. Updating from the app — `/update` in
+Telegram or **System** in the web console — takes the same snapshot before the
+binary is replaced and reports an error instead of updating when it fails.
+
+Schema changes cannot be undone by reinstalling the previous binary. To roll
+back, stop the bot, replace the live database with the snapshot, and then run
+the older release. Snapshots are never deleted automatically; remove the ones
+you no longer need.

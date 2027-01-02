@@ -95,11 +95,11 @@ func (t *Task) processPic(ctx context.Context, picUrl string, index int) error {
 			// branch has no local file to hash — N/A there).
 			storageID := storage.ID(t.Stor)
 			destPath := path.Join(t.StorPath, filename)
-			skip, uploadHash := database.DedupSkipByHash(ctx, logger, t.UserID, storageID, cacheFile.Name(), destPath)
+			skip, uploadHash := database.DedupSkipByHash(ctx, logger, t.DedupScope(), storageID, cacheFile.Name(), destPath)
 			if !skip {
 				err = t.Stor.Save(ctx, cacheFile, destPath)
 				if err == nil {
-					database.RecordDedupAfterUpload(ctx, logger, t.UserID, storageID, "", uploadHash, 0, destPath)
+					database.RecordDedupAfterUpload(ctx, logger, t.DedupScope(), storageID, "", uploadHash, 0, destPath)
 				}
 			} else {
 				err = nil
