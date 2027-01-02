@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"sync"
+	"time"
 
 	"github.com/charmbracelet/log"
 	"github.com/krau/SaveAny-Bot/config"
@@ -21,10 +22,63 @@ var (
 	lastErrors = make(map[string]string)
 
 	retiredMu sync.Mutex
-	retired   []Storage
+	retired   []retiredGeneration
 
 	initFlight singleflight.Group
 )
+
+// retiredGrace is how long a retired storage generation stays open after a
+// reload. Tasks that started before the reload still hold the instances they
+// resolved, so closing immediately would break them mid-upload; keeping the
+// generation forever leaks goroutines and connection pools. The grace period
+// is the trade-off, and CloseAll closes whatever is still retired.
+var retiredGrace = time.Hour
+
+// retiredGeneration is one storage map that a reload replaced. It is closed
+// once its grace period ends.
+type retiredGeneration struct {
+	storages map[string]Storage
+	closeAt  time.Time
+}
+
+// retireGeneration records the storage map a reload just replaced.
+func retireGeneration(storages map[string]Storage, now time.Time) {
+	if len(storages) == 0 {
+		return
+	}
+	retiredMu.Lock()
+	retired = append(retired, retiredGeneration{storages: storages, closeAt: now.Add(retiredGrace)})
+	retiredMu.Unlock()
+}
+
+// sweepRetired closes every retired generation whose grace period ended at
+// now, so repeated reloads do not accumulate open backends.
+func sweepRetired(now time.Time) {
+	retiredMu.Lock()
+	var closing []Storage
+	keep := make([]retiredGeneration, 0, len(retired))
+	for _, generation := range retired {
+		if now.Before(generation.closeAt) {
+			keep = append(keep, generation)
+			continue
+		}
+		for _, st := range generation.storages {
+			closing = append(closing, st)
+		}
+	}
+	retired = keep
+	retiredMu.Unlock()
+	for _, st := range closing {
+		closeStorage(st)
+	}
+}
+
+// closeStorage closes one storage instance, if it can be closed.
+func closeStorage(st Storage) {
+	if closer, ok := st.(StorageCloser); ok {
+		closer.Close()
+	}
+}
 
 // GetStorage returns the initialized storage instance for name, without
 // creating one on demand.
@@ -173,9 +227,7 @@ func Reload(ctx context.Context) []error {
 
 	if err := ctx.Err(); err != nil {
 		for _, st := range newStorages {
-			if closer, ok := st.(StorageCloser); ok {
-				closer.Close()
-			}
+			closeStorage(st)
 		}
 		return append(out, err)
 	}
@@ -185,12 +237,12 @@ func Reload(ctx context.Context) []error {
 	Storages = newStorages
 	storageMu.Unlock()
 
-	// Keep retired instances alive: in-flight tasks may still hold them.
-	retiredMu.Lock()
-	for _, st := range old {
-		retired = append(retired, st)
-	}
-	retiredMu.Unlock()
+	// Retired instances stay open for a grace period: in-flight tasks may
+	// still hold them. sweepRetired releases the generations whose window has
+	// already passed, which also covers the previous reload's leftovers.
+	now := time.Now()
+	retireGeneration(old, now)
+	sweepRetired(now)
 
 	errorsMu.Lock()
 	lastErrors = errs
@@ -210,13 +262,15 @@ func CloseAll() {
 	Storages = make(map[string]Storage)
 	storageMu.Unlock()
 	retiredMu.Lock()
-	all = append(all, retired...)
+	for _, generation := range retired {
+		for _, st := range generation.storages {
+			all = append(all, st)
+		}
+	}
 	retired = nil
 	retiredMu.Unlock()
 	for _, st := range all {
-		if closer, ok := st.(StorageCloser); ok {
-			closer.Close()
-		}
+		closeStorage(st)
 	}
 }
 

@@ -51,6 +51,10 @@ const (
 type Telegram struct {
 	config  storconfig.TelegramStorageConfig
 	limiter *rate.Limiter
+	// storageID is the database ID this instance was initialized with. Ledger
+	// rows are scoped by it, so it is bound once at Init instead of being
+	// re-resolved from the current config name.
+	storageID uint
 }
 
 type preparedMedia struct {
@@ -78,6 +82,7 @@ func (t *Telegram) Init(ctx context.Context, cfg storconfig.StorageConfig) error
 		return err
 	}
 	t.config = *telegramConfig
+	t.storageID = telegramConfig.GetID()
 	if t.config.RateLimit <= 0 || t.config.RateBurst <= 0 {
 		t.config.RateLimit = 2
 		t.config.RateBurst = 1
@@ -98,40 +103,89 @@ func (t *Telegram) Name() string {
 // storage: Telegram offers no way to ask whether a file already exists in a
 // chat, so this bookkeeping is the only conflict signal for the backend.
 // Files saved before the ledger existed, or placed into the chat by hand,
-// are invisible to it. Fail-open: an error reports not-exists — a false
-// negative may re-upload a duplicate, but never blocks a legitimate save.
+// are invisible to it.
 func (t *Telegram) Exists(ctx context.Context, storagePath string) (bool, error) {
-	if id := t.dbID(); id > 0 {
-		return database.TelegramSavedExists(ctx, id, path.Clean(storagePath)), nil
+	id := t.dbID()
+	if id == 0 {
+		return false, fmt.Errorf("%w: telegram storage %s cannot resolve its database id", storagetypes.ErrStorageIDUnbound, t.config.Name)
 	}
-	return false, nil
+	return database.TelegramSavedExists(ctx, id, path.Clean(storagePath))
 }
 
-// dbID resolves this storage's database ID for ledger bookkeeping. 0 means
-// unresolved: ledger rows scoped to storage 0 would poison future checks,
-// so recording is skipped entirely in that case.
+// dbID resolves this storage's database ID for ledger bookkeeping. The ID is
+// bound at Init; the config lookup only covers an instance built before that
+// binding existed. 0 means unresolved.
 func (t *Telegram) dbID() uint {
+	if t.storageID > 0 {
+		return t.storageID
+	}
 	if cfg := config.C().GetStorageByName(t.config.Name); cfg != nil {
 		return cfg.GetID()
 	}
 	return 0
 }
 
-// recordSaved indexes paths this storage just saved successfully. Best
-// effort: a ledger failure never fails the upload it describes.
-func (t *Telegram) recordSaved(ctx context.Context, paths ...string) {
-	if id := t.dbID(); id > 0 {
-		_ = database.RecordTelegramSaved(ctx, id, paths...)
+// maxPathClaims bounds how many conflicting names a single save probes before
+// giving up, mirroring the other backends' unique-path attempts.
+const maxPathClaims = 100
+
+// claimPath reserves a ledger slot for storagePath and returns the path this
+// save owns. A path another save already claimed (or an earlier run that left
+// its row behind) is retried with a numeric suffix, so two saves can never
+// write the same chat slot: the unique index picks the winner.
+func (t *Telegram) claimPath(ctx context.Context, storagePath string) (string, error) {
+	id := t.dbID()
+	if id == 0 {
+		return "", fmt.Errorf("%w: telegram storage %s cannot resolve its database id", storagetypes.ErrStorageIDUnbound, t.config.Name)
+	}
+	requested := path.Clean(storagePath)
+	candidate := requested
+	for attempt := 0; attempt <= maxPathClaims; attempt++ {
+		err := database.ClaimTelegramSaved(ctx, id, candidate)
+		switch {
+		case err == nil:
+			return candidate, nil
+		case !errors.Is(err, database.ErrTelegramSavedConflict):
+			return "", err
+		}
+		candidate = claimCandidate(requested, attempt+1)
+	}
+	return "", fmt.Errorf("telegram storage: no free path for %s after %d attempts", requested, maxPathClaims)
+}
+
+// claimCandidate appends a numeric suffix before the extension, keeping any
+// chat prefix so the destination of the save does not change.
+func claimCandidate(requested string, attempt int) string {
+	ext := path.Ext(requested)
+	return fmt.Sprintf("%s_%d%s", strings.TrimSuffix(requested, ext), attempt, ext)
+}
+
+// releaseClaim gives a path back after a save that never delivered it.
+func (t *Telegram) releaseClaim(ctx context.Context, storagePath string) {
+	id := t.dbID()
+	if id == 0 || storagePath == "" {
+		return
+	}
+	if err := database.ReleaseTelegramSaved(ctx, id, storagePath); err != nil {
+		log.FromContext(ctx).Warnf("Failed to release telegram path claim for %s: %v", storagePath, err)
 	}
 }
 
-// recordAfterSave passes the upload result through, indexing the path once
-// the upload actually succeeded.
-func (t *Telegram) recordAfterSave(ctx context.Context, err error, storagePath string) error {
-	if err == nil {
-		t.recordSaved(ctx, storagePath)
+// recordSaved indexes paths this storage saved outside the claim flow, such as
+// a resend or an overwrite that intentionally reuses an existing path.
+func (t *Telegram) recordSaved(ctx context.Context, paths ...string) error {
+	id := t.dbID()
+	if id == 0 {
+		return fmt.Errorf("%w: telegram storage %s cannot resolve its database id", storagetypes.ErrStorageIDUnbound, t.config.Name)
 	}
-	return err
+	return database.RecordTelegramSaved(ctx, id, paths...)
+}
+
+// overwriteRequested reports whether the save may replace an existing file,
+// in which case no path claim is made and the requested path is kept.
+func overwriteRequested(ctx context.Context) bool {
+	overwrite, _ := ctx.Value(ctxkey.OverwriteExisting).(bool)
+	return overwrite
 }
 
 // Test verifies that a Telegram client is available and can access the
@@ -182,22 +236,63 @@ func (t *Telegram) WriteMetadataSidecar(context.Context, string, []byte) error {
 }
 
 func (t *Telegram) Save(ctx context.Context, r io.Reader, storagePath string) error {
-	return t.save(ctx, r, storagePath, nil)
+	_, err := t.saveClaimed(ctx, r, storagePath, nil)
+	return err
+}
+
+// SaveWithPath saves a file and returns the path Telegram stored it under,
+// which differs from the requested path when that name was already taken.
+func (t *Telegram) SaveWithPath(ctx context.Context, r io.Reader, storagePath string) (string, error) {
+	return t.saveClaimed(ctx, r, storagePath, nil)
 }
 
 // SaveWithProgress saves a file while reporting Telegram-confirmed upload
-// progress after each uploaded part.
+// progress after each uploaded part, and returns the path it stored.
 func (t *Telegram) SaveWithProgress(
 	ctx context.Context,
 	r io.Reader,
 	storagePath string,
 	onProgress func(uploaded, total int64),
-) error {
+) (string, error) {
 	size := contentLength(ctx)
-	return t.save(ctx, r, storagePath, newUploadProgress(size, onProgress))
+	return t.saveClaimed(ctx, r, storagePath, newUploadProgress(size, onProgress))
 }
 
-func (t *Telegram) save(ctx context.Context, r io.Reader, storagePath string, progress *uploadProgress) error {
+// saveClaimed claims the destination path before uploading and returns the
+// path this save owns. A failed upload releases the claim, so a retry can take
+// the same name again; a successful one leaves the ledger row as the record.
+func (t *Telegram) saveClaimed(
+	ctx context.Context,
+	r io.Reader,
+	storagePath string,
+	progress *uploadProgress,
+) (string, error) {
+	overwrite := overwriteRequested(ctx)
+	resolved := path.Clean(storagePath)
+	if !overwrite {
+		claimed, err := t.claimPath(ctx, storagePath)
+		if err != nil {
+			return "", err
+		}
+		resolved = claimed
+	}
+	if err := t.uploadReserved(ctx, r, resolved, progress); err != nil {
+		if !overwrite {
+			t.releaseClaim(ctx, resolved)
+		}
+		return "", err
+	}
+	if overwrite {
+		// An overwrite reuses the requested path, which the claim flow did not
+		// touch; record it so later conflict checks still see the file.
+		if err := t.recordSaved(ctx, resolved); err != nil {
+			log.FromContext(ctx).Warnf("Failed to record saved path %s: %v", resolved, err)
+		}
+	}
+	return resolved, nil
+}
+
+func (t *Telegram) uploadReserved(ctx context.Context, r io.Reader, storagePath string, progress *uploadProgress) error {
 	primary := tgutil.ExtFromContext(ctx)
 	if primary == nil {
 		return fmt.Errorf("failed to get telegram context")
@@ -292,7 +387,7 @@ func (t *Telegram) saveWithContext(ctx context.Context, tctx *ext.Context, r io.
 						for _, part := range parts {
 							log.FromContext(ctx).Infof("Prepared lossless video part %s (%d bytes)", part.Name, part.Size)
 						}
-						return t.recordAfterSave(ctx, t.uploadLosslessVideoParts(ctx, tctx, storagePath, parts, captionOverride, progress), storagePath)
+						return t.uploadLosslessVideoParts(ctx, tctx, storagePath, parts, captionOverride, progress)
 					}
 					if _, seekErr := rs.Seek(0, io.SeekStart); seekErr != nil {
 						return fmt.Errorf("failed to seek large video before ZIP fallback: %w", seekErr)
@@ -300,7 +395,7 @@ func (t *Telegram) saveWithContext(ctx context.Context, tctx *ext.Context, r io.
 				}
 			}
 		}
-		return t.recordAfterSave(ctx, t.splitUpload(ctx, tctx, r, filename, upler, peer, size, splitSize, progress), storagePath)
+		return t.splitUpload(ctx, tctx, r, filename, upler, peer, size, splitSize, progress)
 	}
 
 	if err := t.limiter.Wait(ctx); err != nil {
@@ -314,7 +409,7 @@ func (t *Telegram) saveWithContext(ctx context.Context, tctx *ext.Context, r io.
 		WithUploader(prepared.uploader).
 		To(prepared.peer)).
 		Media(ctx, prepared.media)
-	return t.recordAfterSave(ctx, err, storagePath)
+	return err
 }
 
 // sendBuilder narrows a located request builder to the sender every send in
@@ -628,16 +723,18 @@ func (t *Telegram) prepareMedia(
 
 // SaveBatch preserves each source photo/video group as a Telegram album.
 func (t *Telegram) SaveBatch(ctx context.Context, items []storagetypes.BatchItem) error {
-	return t.saveBatch(ctx, items, nil)
+	_, err := t.saveBatch(ctx, items, nil)
+	return err
 }
 
 // SaveBatchWithProgress preserves source media groups while reporting native
-// Telegram upload progress for each input item.
+// Telegram upload progress for each input item, and returns the path of every
+// item in the order it was passed.
 func (t *Telegram) SaveBatchWithProgress(
 	ctx context.Context,
 	items []storagetypes.BatchItem,
 	onProgress func(index int, uploaded, total int64),
-) error {
+) ([]string, error) {
 	return t.saveBatch(ctx, items, onProgress)
 }
 
@@ -645,10 +742,10 @@ func (t *Telegram) saveBatch(
 	ctx context.Context,
 	items []storagetypes.BatchItem,
 	onProgress func(index int, uploaded, total int64),
-) error {
+) ([]string, error) {
 	primary := tgutil.ExtFromContext(ctx)
 	if primary == nil {
-		return fmt.Errorf("failed to get telegram context")
+		return nil, fmt.Errorf("failed to get telegram context")
 	}
 	ctx = context.WithValue(ctx, primaryUploadContextKey{}, primary)
 	paths := make([]string, 0, len(items))
@@ -664,30 +761,38 @@ func (t *Telegram) saveBatch(
 	for index, item := range items {
 		mediaItem, err := t.inspectBatchItem(tctx, item)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		mediaItem.index = index
 		inspected = append(inspected, mediaItem)
 	}
+	saved := make([]string, len(items))
 	for _, group := range t.planMediaGroups(inspected) {
-		if err := t.saveMediaGroup(ctx, tctx, group, onProgress); err != nil {
+		paths, err := t.saveMediaGroup(ctx, tctx, group, onProgress)
+		if err != nil {
 			if tctx == primary || ctx.Err() != nil {
-				return err
+				return nil, err
 			}
 			for _, mediaItem := range group {
 				if _, seekErr := mediaItem.item.Reader.Seek(0, io.SeekStart); seekErr != nil {
-					return err
+					return nil, err
 				}
 			}
 			log.FromContext(ctx).Warnf("Helper batch upload failed, retrying group with primary bot: %v", err)
 			ctx = tgutil.ExtWithContext(ctx, primary)
 			tctx = primary
-			if err := t.saveMediaGroup(ctx, tctx, group, onProgress); err != nil {
-				return err
+			paths, err = t.saveMediaGroup(ctx, tctx, group, onProgress)
+			if err != nil {
+				return nil, err
+			}
+		}
+		for position, mediaItem := range group {
+			if position < len(paths) && paths[position] != "" {
+				saved[mediaItem.index] = paths[position]
 			}
 		}
 	}
-	return nil
+	return saved, nil
 }
 
 func (t *Telegram) inspectBatchItem(tctx *ext.Context, item storagetypes.BatchItem) (batchMediaItem, error) {
@@ -768,13 +873,48 @@ func batchItemUploadProgress(
 	})
 }
 
+// saveMediaGroup sends one planned group (a single oversized item, an album,
+// or the album's per-item fallback) and returns the stored path of every
+// item in group order; an item the backend skipped keeps an empty path.
 func (t *Telegram) saveMediaGroup(
 	ctx context.Context,
 	tctx *ext.Context,
 	group []batchMediaItem,
 	onProgress func(index int, uploaded, total int64),
-) error {
-	var skipLargeErr error
+) ([]string, error) {
+	overwrite := overwriteRequested(ctx)
+	// Claim every destination before the first send: the ledger's unique index,
+	// not a pre-flight check, decides which save owns a name, so two saves of
+	// the same album can never land on the same ledger rows.
+	resolved := make([]string, len(group))
+	claimed := make([]bool, len(group))
+	for i, mediaItem := range group {
+		resolved[i] = path.Clean(mediaItem.item.StoragePath)
+		if overwrite {
+			continue
+		}
+		claimedPath, err := t.claimPath(ctx, mediaItem.item.StoragePath)
+		if err != nil {
+			t.releaseClaims(ctx, resolved[:i], claimed[:i])
+			return nil, err
+		}
+		resolved[i] = claimedPath
+		claimed[i] = true
+	}
+	// releaseUndelivered gives back the claims of items that were not sent, so a
+	// retry can take the same names again.
+	releaseUndelivered := func(delivered []string) {
+		for i := range group {
+			if i < len(delivered) && delivered[i] != "" {
+				continue
+			}
+			t.releaseClaims(ctx, resolved[i:i+1], claimed[i:i+1])
+		}
+	}
+	var (
+		skipLargeErr error
+		savedPaths   []string
+	)
 	err := retry.Retry(func() error {
 		if len(group) == 1 && group[0].useSingleSave {
 			mediaItem := group[0]
@@ -787,20 +927,16 @@ func (t *Telegram) saveMediaGroup(
 			if item.PreserveCaption {
 				itemCtx = storagetypes.WithSourceCaption(itemCtx, item.Caption)
 			}
-			var serr error
-			if onProgress == nil {
-				serr = t.Save(itemCtx, item.Reader, item.StoragePath)
-			} else {
-				serr = t.SaveWithProgress(itemCtx, item.Reader, item.StoragePath, func(uploaded, total int64) {
-					onProgress(mediaItem.index, uploaded, total)
-				})
-			}
+			serr := t.uploadReserved(itemCtx, item.Reader, resolved[0], batchItemUploadProgress(mediaItem, onProgress))
 			if errors.Is(serr, storagetypes.ErrSkippedLarge) {
 				// SkipLarge is a configured outcome, not a failure: stop the
 				// retry loop (nil ends it) and surface the sentinel below so
 				// the task layer marks the item skipped instead of failed.
 				skipLargeErr = serr
 				return nil
+			}
+			if serr == nil {
+				savedPaths = []string{resolved[0]}
 			}
 			return serr
 		}
@@ -820,7 +956,7 @@ func (t *Telegram) saveMediaGroup(
 				captionOverride = t.albumCaption(item)
 			}
 			progress := batchItemUploadProgress(mediaItem, onProgress)
-			media, err := t.prepareMedia(ctx, tctx, item.Reader, item.StoragePath, item.Size, captionOverride, progress)
+			media, err := t.prepareMedia(ctx, tctx, item.Reader, resolved[index], item.Size, captionOverride, progress)
 			if err != nil {
 				return err
 			}
@@ -839,27 +975,33 @@ func (t *Telegram) saveMediaGroup(
 		if _, err := builder.Album(ctx, media[0], media[1:]...); err != nil {
 			return fmt.Errorf("failed to send media album: %w", err)
 		}
-		savedPaths := make([]string, 0, len(group))
-		for _, mediaItem := range group {
-			savedPaths = append(savedPaths, mediaItem.item.StoragePath)
-		}
-		t.recordSaved(ctx, savedPaths...)
+		savedPaths = append([]string(nil), resolved...)
 		return nil
 	}, retry.Context(ctx), retry.RetryTimes(uint(config.C().Retry)))
 	if skipLargeErr != nil {
-		return skipLargeErr
+		releaseUndelivered(nil)
+		return nil, skipLargeErr
 	}
-	if err == nil || len(group) == 1 || !isMediaRejectedByTelegram(err) {
-		return err
+	if err == nil {
+		if overwrite {
+			t.recordUnclaimedPaths(ctx, savedPaths)
+		}
+		return savedPaths, nil
+	}
+	if len(group) == 1 || !isMediaRejectedByTelegram(err) {
+		releaseUndelivered(nil)
+		return savedPaths, err
 	}
 	// Telegram rejected the album as a whole (MEDIA_*): the group send is
 	// atomic, nothing was delivered, so the items can still be saved one by
 	// one — one problematic file must not doom its whole group. Losing the
 	// album grouping beats losing the files.
 	log.FromContext(ctx).Warnf("Album send rejected by Telegram (%v), falling back to %d individual message(s)", err, len(group))
-	delivered := make([]string, 0, len(group))
+	// delivered is aligned with group: an item that ends up unsent keeps an
+	// empty path so the caller can still map results by position.
+	delivered := make([]string, len(group))
 	var firstErr error
-	for _, mediaItem := range group {
+	for position, mediaItem := range group {
 		item := mediaItem.item
 		if _, serr := item.Reader.Seek(0, io.SeekStart); serr != nil {
 			firstErr = fmt.Errorf("album send rejected (%v); seek %s for single send: %w", err, item.StoragePath, serr)
@@ -870,14 +1012,7 @@ func (t *Telegram) saveMediaGroup(
 		if item.PreserveCaption {
 			itemCtx = storagetypes.WithSourceCaption(itemCtx, item.Caption)
 		}
-		var serr error
-		if onProgress == nil {
-			serr = t.Save(itemCtx, item.Reader, item.StoragePath)
-		} else {
-			serr = t.SaveWithProgress(itemCtx, item.Reader, item.StoragePath, func(uploaded, total int64) {
-				onProgress(mediaItem.index, uploaded, total)
-			})
-		}
+		serr := t.uploadReserved(itemCtx, item.Reader, resolved[position], batchItemUploadProgress(mediaItem, onProgress))
 		if serr != nil {
 			if errors.Is(serr, storagetypes.ErrSkippedLarge) {
 				// A configured skip is not a failure: leave the item out and
@@ -888,15 +1023,41 @@ func (t *Telegram) saveMediaGroup(
 			firstErr = fmt.Errorf("album send rejected (%v); single send of %s failed too: %w", err, item.StoragePath, serr)
 			break
 		}
-		delivered = append(delivered, item.StoragePath)
+		delivered[position] = resolved[position]
 	}
-	if len(delivered) > 0 {
-		// Record what WAS delivered before surfacing a partial failure: the
-		// fallback's ledger entries keep a later retry from re-saving the
-		// already-delivered items.
-		t.recordSaved(ctx, delivered...)
+	// Delivered items keep their claim as the ledger record; the rest go back.
+	releaseUndelivered(delivered)
+	if overwrite {
+		sent := make([]string, 0, len(delivered))
+		for _, storedPath := range delivered {
+			if storedPath != "" {
+				sent = append(sent, storedPath)
+			}
+		}
+		t.recordUnclaimedPaths(ctx, sent)
 	}
-	return firstErr
+	return delivered, firstErr
+}
+
+// releaseClaims drops the claims of the group items that were actually made.
+func (t *Telegram) releaseClaims(ctx context.Context, paths []string, claimed []bool) {
+	for i, p := range paths {
+		if i < len(claimed) && claimed[i] {
+			t.releaseClaim(ctx, p)
+		}
+	}
+}
+
+// recordUnclaimedPaths indexes paths saved without a prior claim (overwrite
+// saves). A ledger failure is logged: the file is already in the chat, so
+// failing the task would only cause a duplicate on retry.
+func (t *Telegram) recordUnclaimedPaths(ctx context.Context, paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	if err := t.recordSaved(ctx, paths...); err != nil {
+		log.FromContext(ctx).Warnf("Failed to record saved paths: %v", err)
+	}
 }
 
 // isMediaRejectedByTelegram reports whether err is Telegram refusing the
@@ -952,7 +1113,11 @@ func (t *Telegram) SendExistingMedia(ctx context.Context, sendCtx *ext.Context, 
 	if err != nil {
 		return err
 	}
-	t.recordSaved(ctx, storagePath)
+	// The message is already in the chat, so a ledger failure is logged: the
+	// file exists either way, and failing the task would only re-send it.
+	if err := t.recordSaved(ctx, storagePath); err != nil {
+		log.FromContext(ctx).Warnf("Failed to record resent path %s: %v", storagePath, err)
+	}
 	return nil
 }
 
@@ -1082,3 +1247,9 @@ func (t *Telegram) splitUpload(
 	return nil
 
 }
+
+// Close releases nothing: this backend keeps no connections or goroutines of
+// its own, it only borrows the client contexts handed to each call. It exists
+// so every storage satisfies StorageCloser and a reload can retire a
+// generation uniformly.
+func (t *Telegram) Close() {}

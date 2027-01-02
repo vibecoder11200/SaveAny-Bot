@@ -41,6 +41,18 @@ func (l *Local) Init(ctx context.Context, cfg config.StorageConfig) error {
 	return nil
 }
 
+// Test verifies that the configured base directory exists and is a directory.
+func (l *Local) Test(ctx context.Context) error {
+	info, err := os.Stat(l.config.BasePath)
+	if err != nil {
+		return fmt.Errorf("local base path %s is not accessible: %w", l.config.BasePath, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("local base path %s is not a directory", l.config.BasePath)
+	}
+	return nil
+}
+
 func (l *Local) Type() storenum.StorageType {
 	return storenum.Local
 }
@@ -339,3 +351,7 @@ func (l *Local) OpenFile(ctx context.Context, filePath string) (io.ReadCloser, i
 
 	return file, stat.Size(), nil
 }
+
+// Close releases nothing: local saves open and close their files per call.
+// It exists so every storage satisfies StorageCloser.
+func (l *Local) Close() {}

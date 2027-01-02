@@ -124,10 +124,11 @@ func saveWithPath(ctx context.Context, reader io.ReadSeeker, size int64, storage
 }
 
 func saveOnce(ctx context.Context, reader io.ReadSeeker, size int64, storagePath string, opts Options) (string, error) {
-	if _, reportsPath := opts.Storage.(storage.StoragePathSaver); !reportsPath {
-		if progressSaver, ok := opts.Storage.(storage.StorageProgressSaver); ok {
-			return storagePath, progressSaver.SaveWithProgress(ctx, reader, storagePath, opts.OnProgress)
-		}
+	// Native progress wins over a path-reporting backend: it reports bytes
+	// the backend actually accepted instead of progress inferred from the
+	// input stream, and it now reports the stored path as well.
+	if progressSaver, ok := opts.Storage.(storage.StorageProgressSaver); ok {
+		return progressSaver.SaveWithProgress(ctx, reader, storagePath, opts.OnProgress)
 	}
 	if opts.OnProgress != nil {
 		reader = ioutil.NewProgressReader(reader, size, opts.OnProgress)

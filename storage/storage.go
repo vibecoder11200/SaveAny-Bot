@@ -44,19 +44,22 @@ type StorageBatchSaver interface {
 
 // StorageBatchProgressSaver reports confirmed upload progress for each item in
 // a logical batch. The item index matches the items slice passed to
-// SaveBatchWithProgress.
+// SaveBatchWithProgress, and the result holds the actual storage path of
+// every item in that same order after any backend conflict resolution.
 type StorageBatchProgressSaver interface {
 	StorageBatchSaver
 	SaveBatchWithProgress(
 		ctx context.Context,
 		items []storagetypes.BatchItem,
 		onProgress func(index int, uploaded, total int64),
-	) error
+	) ([]string, error)
 }
 
 // StorageProgressSaver reports bytes after the backend has accepted them for
 // upload. Backends with native progress support should implement this instead
-// of relying on progress inferred from reads of the input stream.
+// of relying on progress inferred from reads of the input stream. The result
+// is the actual storage path after any conflict resolution, so callers can
+// record what was really written.
 type StorageProgressSaver interface {
 	Storage
 	SaveWithProgress(
@@ -64,7 +67,7 @@ type StorageProgressSaver interface {
 		reader io.Reader,
 		storagePath string,
 		onProgress func(uploaded, total int64),
-	) error
+	) (string, error)
 }
 
 type StorageListable interface {
@@ -122,8 +125,28 @@ type StorageReadable interface {
 var _ StorageProgressSaver = (*telegram.Telegram)(nil)
 var _ StorageBatchProgressSaver = (*telegram.Telegram)(nil)
 var _ StorageTester = (*telegram.Telegram)(nil)
+var _ StorageTester = (*local.Local)(nil)
+var _ StorageTester = (*alist.Alist)(nil)
+var _ StorageTester = (*webdav.Webdav)(nil)
+var _ StorageTester = (*s3.S3)(nil)
+var _ StorageTester = (*rclone.Rclone)(nil)
 var _ StoragePathSaver = (*local.Local)(nil)
+var _ StoragePathSaver = (*alist.Alist)(nil)
+var _ StoragePathSaver = (*webdav.Webdav)(nil)
+var _ StoragePathSaver = (*s3.S3)(nil)
+var _ StoragePathSaver = (*rclone.Rclone)(nil)
+var _ StoragePathSaver = (*telegram.Telegram)(nil)
 var _ StorageSidecarWriter = (*telegram.Telegram)(nil)
+
+// Every backend can be closed: Reload retires a generation and closes it once
+// in-flight tasks had time to drain, and registration must not depend on which
+// backends happen to own resources.
+var _ StorageCloser = (*alist.Alist)(nil)
+var _ StorageCloser = (*local.Local)(nil)
+var _ StorageCloser = (*webdav.Webdav)(nil)
+var _ StorageCloser = (*s3.S3)(nil)
+var _ StorageCloser = (*telegram.Telegram)(nil)
+var _ StorageCloser = (*rclone.Rclone)(nil)
 
 var _ StorageListable = (*alist.Alist)(nil)
 var _ StorageReadable = (*alist.Alist)(nil)

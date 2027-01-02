@@ -14,15 +14,18 @@ import (
 	"time"
 
 	"github.com/charmbracelet/log"
-	"github.com/krau/SaveAny-Bot/common/utils/fsutil"
 	config "github.com/krau/SaveAny-Bot/config/storage"
 	"github.com/krau/SaveAny-Bot/pkg/enums/ctxkey"
 	storenum "github.com/krau/SaveAny-Bot/pkg/enums/storage"
 	"github.com/krau/SaveAny-Bot/pkg/storagetypes"
+	"github.com/rs/xid"
 	"golang.org/x/sync/singleflight"
 )
 
 type Alist struct {
+	// publishMu serializes the candidate re-check and publish rename, so two
+	// saves in this process cannot both claim the same name.
+	publishMu    sync.Mutex
 	client       *http.Client
 	uploadClient *http.Client
 	tokenMu      sync.RWMutex
@@ -115,6 +118,29 @@ func (a *Alist) Close() {
 	if a.cancel != nil {
 		a.cancel()
 	}
+	// The token refresher stops with the context; the idle keep-alive
+	// connections need to be released here or every reload leaves a few
+	// goroutines behind until the transport's idle timeout.
+	if a.client != nil {
+		a.client.CloseIdleConnections()
+	}
+	if a.uploadClient != nil && a.uploadClient != a.client {
+		a.uploadClient.CloseIdleConnections()
+	}
+}
+
+// Test verifies that Alist answers an authenticated fs/get for the base path.
+// A 404 still proves reachability and credentials (Save creates the path on
+// demand), while an auth or transport failure is an error.
+func (a *Alist) Test(ctx context.Context) error {
+	fullPath, err := a.JoinStoragePath("")
+	if err != nil {
+		return err
+	}
+	if _, err := a.existsPathE(ctx, fullPath); err != nil {
+		return fmt.Errorf("alist test failed: %w", err)
+	}
+	return nil
 }
 
 func (a *Alist) Type() storenum.StorageType {
@@ -126,25 +152,88 @@ func (a *Alist) Name() string {
 }
 
 func (a *Alist) Save(ctx context.Context, reader io.Reader, storagePath string) error {
+	_, err := a.SaveWithPath(ctx, reader, storagePath)
+	return err
+}
+
+// SaveWithPath uploads a reader and reports the path it published. Without an
+// explicit overwrite the bytes are staged beside the destination and published
+// with a no-clobber rename: Alist's PUT always replaces, so the rename is the
+// only way to keep two saves from overwriting each other. The re-check and the
+// rename run under a process-wide lock, which closes the same-process race; a
+// writer in another process can still land between the two calls.
+func (a *Alist) SaveWithPath(ctx context.Context, reader io.Reader, storagePath string) (string, error) {
 	a.logger.Infof("Saving file to %s", storagePath)
-	candidate, err := a.JoinStoragePath(storagePath)
+	requested, err := a.JoinStoragePath(storagePath)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if overwrite, _ := ctx.Value(ctxkey.OverwriteExisting).(bool); !overwrite {
-		candidate, err = fsutil.UniquePath(a.config.BasePath, storagePath, func(c string) (bool, error) {
-			return a.existsPathE(ctx, c)
-		}, 1000)
-		if err != nil {
-			return err
+	if err := a.mkdirAll(ctx, path.Dir(requested)); err != nil {
+		return "", fmt.Errorf("failed to create parent directories: %w", err)
+	}
+	if overwrite, _ := ctx.Value(ctxkey.OverwriteExisting).(bool); overwrite {
+		if err := a.putAndConfirm(ctx, reader, requested); err != nil {
+			return "", err
 		}
+		return storagetypes.RelativeToBase(a.config.BasePath, requested), nil
 	}
 
-	if err := a.mkdirAll(ctx, path.Dir(candidate)); err != nil {
-		return fmt.Errorf("failed to create parent directories: %w", err)
+	staging := path.Join(path.Dir(requested), "."+path.Base(requested)+".part-"+xid.New().String())
+	published := false
+	defer func() {
+		if !published {
+			a.removeStaged(ctx, staging)
+		}
+	}()
+	if err := a.putAndConfirm(ctx, reader, staging); err != nil {
+		return "", err
 	}
+	final, err := a.publishStaged(ctx, staging, requested)
+	if err != nil {
+		return "", err
+	}
+	published = true
+	return storagetypes.RelativeToBase(a.config.BasePath, final), nil
+}
 
-	resp, err := a.putFile(ctx, reader, candidate)
+// maxCandidateAttempts bounds how many names one save probes before giving up.
+const maxCandidateAttempts = 100
+
+// publishStaged renames the staged upload onto the first free candidate name.
+// The existence re-check and the rename form one critical section, so two
+// saves in this process can never pick the same name.
+func (a *Alist) publishStaged(ctx context.Context, staging, requested string) (string, error) {
+	candidate := requested
+	for attempt := 0; attempt <= maxCandidateAttempts; attempt++ {
+		a.publishMu.Lock()
+		exists, err := a.existsPathE(ctx, candidate)
+		if err == nil && !exists {
+			rerr := a.renamePath(ctx, staging, candidate)
+			a.publishMu.Unlock()
+			if rerr != nil {
+				return "", rerr
+			}
+			return candidate, nil
+		}
+		a.publishMu.Unlock()
+		if err != nil {
+			return "", err
+		}
+		candidate = nextCandidatePath(requested, attempt+1)
+	}
+	return "", fmt.Errorf("alist: no free path for %s after %d attempts", requested, maxCandidateAttempts)
+}
+
+// nextCandidatePath appends a numeric suffix before the extension.
+func nextCandidatePath(fullPath string, attempt int) string {
+	ext := path.Ext(fullPath)
+	return fmt.Sprintf("%s_%d%s", strings.TrimSuffix(fullPath, ext), attempt, ext)
+}
+
+// putAndConfirm uploads and validates the response, refreshing the token once
+// when the server rejects it.
+func (a *Alist) putAndConfirm(ctx context.Context, reader io.Reader, target string) error {
+	resp, err := a.putFile(ctx, reader, target)
 	if err != nil {
 		return err
 	}
@@ -167,7 +256,7 @@ func (a *Alist) Save(ctx context.Context, reader io.Reader, storagePath string) 
 			return fmt.Errorf("failed to rewind reader before retry: %w", err)
 		}
 		a.logger.Info("Retrying upload with refreshed token")
-		resp, err = a.putFile(ctx, reader, candidate)
+		resp, err = a.putFile(ctx, reader, target)
 		if err != nil {
 			return err
 		}
@@ -193,6 +282,81 @@ func (a *Alist) Save(ctx context.Context, reader io.Reader, storagePath string) 
 	}
 
 	return nil
+}
+
+// renamePath moves the staged upload onto its final name inside the same
+// directory. The request asks for a non-overwriting rename, so a server that
+// honours the flag refuses to replace a file another writer just published.
+func (a *Alist) renamePath(ctx context.Context, from, to string) error {
+	bodyBytes, err := json.Marshal(fsRenameRequest{Path: from, Name: path.Base(to), Overwrite: false})
+	if err != nil {
+		return fmt.Errorf("failed to marshal rename request: %w", err)
+	}
+	return a.renameRequest(ctx, bodyBytes)
+}
+
+func (a *Alist) renameRequest(ctx context.Context, body []byte) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.baseURL+"/api/fs/rename", bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("failed to create rename request: %w", err)
+	}
+	req.Header.Set("Authorization", a.authHeader())
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("failed to send rename request: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		if a.loginInfo == nil {
+			return fmt.Errorf("failed to publish staged upload: %s", resp.Status)
+		}
+		if err := a.getToken(ctx); err != nil {
+			return fmt.Errorf("failed to refresh alist token: %w", err)
+		}
+		return a.renameRequest(ctx, body)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("failed to publish staged upload: %s", resp.Status)
+	}
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return fmt.Errorf("failed to read rename response: %w", err)
+	}
+	var simple fsSimpleResponse
+	if err := json.Unmarshal(data, &simple); err != nil {
+		return fmt.Errorf("failed to unmarshal rename response: %w", err)
+	}
+	if simple.Code != http.StatusOK {
+		return fmt.Errorf("failed to publish staged upload: %d, %s", simple.Code, simple.Message)
+	}
+	return nil
+}
+
+// removeStaged drops a staged upload that never got published, so a failed
+// save does not leave hidden files behind.
+func (a *Alist) removeStaged(ctx context.Context, staging string) {
+	bodyBytes, err := json.Marshal(fsRemoveRequest{Dir: path.Dir(staging), Names: []string{path.Base(staging)}})
+	if err != nil {
+		a.logger.Warnf("Failed to marshal remove request for %s: %v", staging, err)
+		return
+	}
+	req, err := http.NewRequestWithContext(context.WithoutCancel(ctx), http.MethodPost, a.baseURL+"/api/fs/remove", bytes.NewReader(bodyBytes))
+	if err != nil {
+		a.logger.Warnf("Failed to create remove request for %s: %v", staging, err)
+		return
+	}
+	req.Header.Set("Authorization", a.authHeader())
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := a.client.Do(req)
+	if err != nil {
+		a.logger.Warnf("Failed to remove staged upload %s: %v", staging, err)
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		a.logger.Warnf("Failed to remove staged upload %s: %s", staging, resp.Status)
+	}
 }
 
 func (a *Alist) putFile(ctx context.Context, reader io.Reader, storagePath string) (*http.Response, error) {

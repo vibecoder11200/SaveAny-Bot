@@ -86,3 +86,50 @@ func TestWriteFileUsesUploadHTTPClient(t *testing.T) {
 		t.Fatalf("Exists() error = %v, want a response header timeout", err)
 	}
 }
+
+func TestStorageTestAcceptsMissingBasePath(t *testing.T) {
+	for _, status := range []int{http.StatusNotFound, http.StatusMultiStatus} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != string(WebdavMethodPropfind) {
+					t.Errorf("unexpected method %s", r.Method)
+				}
+				w.WriteHeader(status)
+			}))
+			t.Cleanup(server.Close)
+
+			storage := new(Webdav)
+			if err := storage.Init(t.Context(), &config.WebdavStorageConfig{
+				URL:      server.URL,
+				Username: "user",
+				Password: "password",
+				BasePath: "/saveany",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := storage.Test(t.Context()); err != nil {
+				t.Fatalf("Test() = %v, want nil for a reachable server", err)
+			}
+		})
+	}
+}
+
+func TestStorageTestReportsAuthFailure(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(server.Close)
+
+	storage := new(Webdav)
+	if err := storage.Init(t.Context(), &config.WebdavStorageConfig{
+		URL:      server.URL,
+		Username: "user",
+		Password: "wrong",
+		BasePath: "/saveany",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.Test(t.Context()); err == nil {
+		t.Fatal("Test() = nil, want an authentication error")
+	}
+}

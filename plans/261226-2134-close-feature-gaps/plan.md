@@ -47,9 +47,9 @@ Red-team decisions locked: explicit `web.owner_chat_id`; `owner_user_id` (not `u
 
 | # | Phase | Status |
 |---|-------|--------|
-| 1 | [Security & Authorization](./phase-01-security-hardening.md) | Pending |
-| 2 | [Command Correctness](./phase-02-command-correctness.md) | Pending |
-| 3 | [Storage Reliability](./phase-03-storage-reliability.md) | Pending |
+| 1 | [Security & Authorization](./phase-01-security-hardening.md) | Done |
+| 2 | [Command Correctness](./phase-02-command-correctness.md) | Done |
+| 3 | [Storage Reliability](./phase-03-storage-reliability.md) | Done |
 | 4 | [Task Ownership](./phase-04-task-ownership.md) | Pending |
 | 5 | [Storage Capabilities](./phase-05-storage-capabilities.md) | Pending |
 | 6 | [Docs & Help](./phase-06-docs-and-help.md) | Pending |

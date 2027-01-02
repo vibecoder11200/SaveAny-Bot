@@ -2,6 +2,7 @@ package webdav
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -59,6 +60,20 @@ func (w *Webdav) Init(ctx context.Context, cfg config.StorageConfig) error {
 	return nil
 }
 
+// Test verifies that the server answers a PROPFIND on the base path. A 404
+// still proves reachability and credentials — the collection is created on
+// demand by the first save — while a transport or auth failure is an error.
+func (w *Webdav) Test(ctx context.Context) error {
+	fullPath, err := w.JoinStoragePath("")
+	if err != nil {
+		return err
+	}
+	if _, err := w.client.Exists(ctx, fullPath); err != nil {
+		return fmt.Errorf("webdav test failed: %w", err)
+	}
+	return nil
+}
+
 func (w *Webdav) Type() storenum.StorageType {
 	return storenum.Webdav
 }
@@ -72,33 +87,72 @@ func (w *Webdav) JoinStoragePath(p string) (string, error) {
 }
 
 func (w *Webdav) Save(ctx context.Context, r io.Reader, storagePath string) error {
+	_, err := w.SaveWithPath(ctx, r, storagePath)
+	return err
+}
+
+// SaveWithPath writes a reader and reports the path it actually created. A
+// conditional PUT that loses the race to another writer retries the next
+// candidate, so two saves of one name never replace each other.
+func (w *Webdav) SaveWithPath(ctx context.Context, r io.Reader, storagePath string) (string, error) {
 	w.logger.Infof("Saving file to %s", storagePath)
 	candidate, err := w.JoinStoragePath(storagePath)
 	if err != nil {
-		return err
+		return "", err
 	}
 	overwrite, _ := ctx.Value(ctxkey.OverwriteExisting).(bool)
 	if !overwrite {
-		candidate, err = fsutil.UniquePath(w.config.BasePath, storagePath, func(c string) (bool, error) {
-			return w.existsPath(ctx, c)
-		}, 1000)
+		candidate, err = w.uniquePath(ctx, storagePath)
 		if err != nil {
-			return err
+			return "", err
 		}
 	}
 
 	if err := w.client.MkDir(ctx, path.Dir(candidate)); err != nil {
-		return fmt.Errorf("failed to create directory: %w", err)
+		return "", fmt.Errorf("failed to create directory: %w", err)
 	}
-	if overwrite {
-		err = w.client.WriteFile(ctx, candidate, r)
-	} else {
-		err = w.client.WriteFileIfAbsent(ctx, candidate, r)
+	for attempt := 0; ; attempt++ {
+		if overwrite {
+			err = w.client.WriteFile(ctx, candidate, r)
+		} else {
+			err = w.client.WriteFileIfAbsent(ctx, candidate, r)
+		}
+		if err == nil {
+			return storagetypes.RelativeToBase(w.config.BasePath, candidate), nil
+		}
+		if overwrite || !errors.Is(err, storagetypes.ErrAlreadyExists) {
+			return "", fmt.Errorf("failed to write file: %w", err)
+		}
+		// The path is taken. Only a rewindable reader can be written again.
+		seeker, seekable := r.(io.Seeker)
+		if !seekable || attempt >= maxCandidateAttempts {
+			return "", fmt.Errorf("failed to write file: %w", err)
+		}
+		if _, serr := seeker.Seek(0, io.SeekStart); serr != nil {
+			return "", fmt.Errorf("failed to rewind reader for the next WebDAV candidate: %w", serr)
+		}
+		candidate, err = w.uniquePath(ctx, storagePath)
+		if err != nil {
+			return "", err
+		}
 	}
-	if err != nil {
-		return fmt.Errorf("failed to write file: %w", err)
-	}
-	return nil
+}
+
+// maxCandidateAttempts bounds how many paths one save probes after losing
+// conditional writes to concurrent writers.
+const maxCandidateAttempts = 10
+
+// uniquePath resolves the next free path for a storage path.
+func (w *Webdav) uniquePath(ctx context.Context, storagePath string) (string, error) {
+	return fsutil.UniquePath(w.config.BasePath, storagePath, func(c string) (bool, error) {
+		return w.existsPath(ctx, c)
+	}, maxCandidateAttempts)
+}
+
+// CannotStream reports that a streamed save cannot be replayed for a retry,
+// so callers that need retries stage the source on disk first.
+func (w *Webdav) CannotStream() string {
+	return "WebDAV uploads cannot be replayed from a streaming reader"
 }
 
 func (w *Webdav) Exists(ctx context.Context, storagePath string) (bool, error) {
@@ -187,4 +241,12 @@ func (w *Webdav) OpenFile(ctx context.Context, filePath string) (io.ReadCloser, 
 
 	w.logger.Debugf("Opened file %s (size: %d bytes)", filePath, size)
 	return reader, size, nil
+}
+
+// Close releases the idle keep-alive connections held by both HTTP clients.
+func (w *Webdav) Close() {
+	if w.client == nil {
+		return
+	}
+	w.client.CloseIdleConnections()
 }

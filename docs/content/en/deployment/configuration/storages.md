@@ -8,6 +8,10 @@ Add storages on the **Storages** page in the web console and fill in the fields 
 
 Storage names can contain spaces, Unicode, and symbols (up to 64 characters, excluding control characters). Quote names containing spaces when using bot commands such as `/dirs` or `/transfer`. Rename a storage on the same page at any time; user defaults, directories, rules, and storage filters reference the stable storage ID, so they are unaffected by the name change.
 
+## Conflict handling
+
+A save never replaces an existing file unless an overwrite was requested. When the target name is taken, the file is stored under the next free name (`photo_1.jpg`, `photo_2.jpg`, and so on), and the task, its metadata sidecar, and the history row all record that resolved name. Each backend detects the conflict in its own way: local disk, S3, WebDAV and Telegram claim the name before writing (Telegram through its save ledger), Alist uploads beside the destination and publishes the file with a no-clobber rename, and Rclone uploads to a staging name and moves it into place. For Alist and Rclone the re-check and the publish happen inside one process-wide lock, so two concurrent saves from this bot never overwrite each other; another program writing the same path at the same moment can still win, and the next save resolves that by choosing another name.
+
 ## Alist
 
 `type=alist`
@@ -50,6 +54,8 @@ Write-through WebDAV/Alist backends may receive the request body and continue up
 ## S3
 
 `type=s3`
+
+Stream mode is not supported: a streamed transfer is staged on disk before it is uploaded, so a failed upload can be retried without a second download.
 
 ```text
 endpoint = "https://s3.example.com" # Endpoint for S3, defaults to AWS S3 endpoint if not set

@@ -94,6 +94,17 @@ type fsMkdirRequest struct {
 	Path string `json:"path"`
 }
 
+type fsRenameRequest struct {
+	Path      string `json:"path"`
+	Name      string `json:"name"`
+	Overwrite bool   `json:"overwrite"`
+}
+
+type fsRemoveRequest struct {
+	Dir   string   `json:"dir"`
+	Names []string `json:"names"`
+}
+
 type fsSimpleResponse struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`

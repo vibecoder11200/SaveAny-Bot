@@ -335,3 +335,16 @@ func TestLocalSaveReturnsSlashPath(t *testing.T) {
 		t.Fatalf("Exists(%q) = %v, %v", got, exists, err)
 	}
 }
+
+func TestLocalTestReportsBasePathState(t *testing.T) {
+	l := newTestLocal(t)
+	if err := l.Test(context.Background()); err != nil {
+		t.Fatalf("Test on an existing base path = %v, want nil", err)
+	}
+	if err := os.RemoveAll(l.config.BasePath); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Test(context.Background()); err == nil {
+		t.Fatal("Test on a missing base path = nil, want an error")
+	}
+}

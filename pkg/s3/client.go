@@ -645,3 +645,13 @@ func shouldEscapePathByte(c byte) bool {
 		return true
 	}
 }
+
+// CloseIdleConnections releases the keep-alive connections the client holds.
+// It is safe to call on a client that is still in use: the transport reopens
+// a connection on the next request.
+func (c *Client) CloseIdleConnections() {
+	if c == nil || c.httpClient == nil {
+		return
+	}
+	c.httpClient.CloseIdleConnections()
+}

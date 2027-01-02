@@ -8,22 +8,27 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/charmbracelet/log"
-	"github.com/krau/SaveAny-Bot/common/utils/fsutil"
 	config "github.com/krau/SaveAny-Bot/config/storage"
 	"github.com/krau/SaveAny-Bot/pkg/enums/ctxkey"
 	storenum "github.com/krau/SaveAny-Bot/pkg/enums/storage"
 	"github.com/krau/SaveAny-Bot/pkg/storagetypes"
+	"github.com/rs/xid"
 )
 
 type Rclone struct {
 	config config.RcloneStorageConfig
 	logger *log.Logger
+	// publishMu serializes the candidate re-check and publish move, so two
+	// saves in this process cannot both claim the same name.
+	publishMu sync.Mutex
 }
 
 func (r *Rclone) Init(ctx context.Context, cfg config.StorageConfig) error {
@@ -72,6 +77,15 @@ func (r *Rclone) Init(ctx context.Context, cfg config.StorageConfig) error {
 	return nil
 }
 
+// Test verifies that rclone can list the configured root with the current
+// remote configuration.
+func (r *Rclone) Test(ctx context.Context) error {
+	if _, err := r.ListFiles(ctx, ""); err != nil {
+		return fmt.Errorf("rclone test failed: %w", err)
+	}
+	return nil
+}
+
 func (r *Rclone) Type() storenum.StorageType {
 	return storenum.Rclone
 }
@@ -102,43 +116,126 @@ func (r *Rclone) getRemotePath(storagePath string) (string, error) {
 }
 
 func (r *Rclone) Save(ctx context.Context, reader io.Reader, storagePath string) error {
+	_, err := r.SaveWithPath(ctx, reader, storagePath)
+	return err
+}
+
+// SaveWithPath uploads a reader and reports the path it published. Rclone's
+// rcat always replaces the destination, so without an explicit overwrite the
+// stream lands on a staging name first and is moved onto the first free
+// candidate under a process-wide lock. That closes the same-process race; a
+// writer in another process can still take the name between the re-check and
+// the move, which is the documented residual race for this backend.
+func (r *Rclone) SaveWithPath(ctx context.Context, reader io.Reader, storagePath string) (string, error) {
 	r.logger.Infof("Saving file to %s", storagePath)
-
-	candidate := storagePath
 	overwrite, _ := ctx.Value(ctxkey.OverwriteExisting).(bool)
-	if !overwrite {
-		var err error
-		candidate, err = fsutil.UniquePath("", storagePath, func(c string) (bool, error) {
-			return r.Exists(ctx, c)
-		}, 100)
+	if overwrite {
+		remotePath, err := r.getRemotePath(storagePath)
 		if err != nil {
-			return err
+			return "", err
 		}
+		if err := r.rcat(ctx, reader, remotePath); err != nil {
+			return "", err
+		}
+		return storagePath, nil
 	}
 
-	remotePath, err := r.getRemotePath(candidate)
+	requested, err := r.getRemotePath(storagePath)
 	if err != nil {
-		return err
+		return "", err
 	}
-	r.logger.Debugf("Remote path: %s", remotePath)
+	staging := path.Join(path.Dir(requested), "."+path.Base(requested)+".part-"+xid.New().String())
+	if err := r.rcat(ctx, reader, staging); err != nil {
+		return "", err
+	}
+	published, err := r.publishStaged(ctx, staging, requested)
+	if err != nil {
+		r.deleteRemote(context.WithoutCancel(ctx), staging)
+		return "", err
+	}
+	return storagetypes.RelativeToBase(r.config.BasePath, published), nil
+}
 
-	// Use rclone rcat to read from stdin and upload
+// maxCandidateAttempts bounds how many names one save probes before giving up.
+const maxCandidateAttempts = 100
+
+// publishStaged moves a staged upload onto the first free candidate name. The
+// existence re-check and the move form one critical section, so two saves in
+// this process can never pick the same name.
+func (r *Rclone) publishStaged(ctx context.Context, staging, requested string) (string, error) {
+	r.publishMu.Lock()
+	defer r.publishMu.Unlock()
+	return publishFirstFree(requested, func(candidate string) (bool, error) {
+		return r.Exists(ctx, storagetypes.RelativeToBase(r.config.BasePath, candidate))
+	}, func(candidate string) error {
+		return r.moveRemote(ctx, staging, candidate)
+	})
+}
+
+// publishFirstFree reports the first candidate that exists() says is free and
+// publishes the staged upload there. It is split from the rclone calls so the
+// candidate walk is testable without the binary.
+func publishFirstFree(
+	requested string,
+	exists func(candidate string) (bool, error),
+	publish func(candidate string) error,
+) (string, error) {
+	candidate := requested
+	for attempt := 0; attempt <= maxCandidateAttempts; attempt++ {
+		taken, err := exists(candidate)
+		if err != nil {
+			return "", err
+		}
+		if !taken {
+			if err := publish(candidate); err != nil {
+				return "", err
+			}
+			return candidate, nil
+		}
+		candidate = storagetypes.CandidatePath(requested, attempt+1)
+	}
+	return "", fmt.Errorf("%w: no free path for %s after %d attempts", ErrFailedToSaveFile, requested, maxCandidateAttempts)
+}
+
+// rcat streams a reader into a remote path.
+func (r *Rclone) rcat(ctx context.Context, reader io.Reader, remotePath string) error {
 	args := r.buildBaseArgs()
 	args = append(args, "rcat", remotePath)
-
 	cmd := exec.CommandContext(ctx, "rclone", args...)
 	cmd.Stdin = reader
-
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-
 	if err := cmd.Run(); err != nil {
 		r.logger.Errorf("Failed to save file: %v, stderr: %s", err, stderr.String())
 		return fmt.Errorf("%w: %s", ErrFailedToSaveFile, stderr.String())
 	}
-
-	r.logger.Infof("Successfully saved file to %s", candidate)
 	return nil
+}
+
+// moveRemote renames a remote path inside the same remote.
+func (r *Rclone) moveRemote(ctx context.Context, from, to string) error {
+	args := r.buildBaseArgs()
+	args = append(args, "moveto", from, to)
+	cmd := exec.CommandContext(ctx, "rclone", args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		r.logger.Errorf("Failed to publish %s: %v, stderr: %s", to, err, stderr.String())
+		return fmt.Errorf("%w: %s", ErrFailedToSaveFile, stderr.String())
+	}
+	return nil
+}
+
+// deleteRemote drops a staged upload that was never published.
+func (r *Rclone) deleteRemote(ctx context.Context, remotePath string) {
+	args := r.buildBaseArgs()
+	args = append(args, "deletefile", remotePath)
+	cmd := exec.CommandContext(ctx, "rclone", args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		r.logger.Warnf("Failed to remove staged upload %s: %v, stderr: %s", remotePath, err, stderr.String())
+	}
 }
 
 func (r *Rclone) Exists(ctx context.Context, storagePath string) (bool, error) {
@@ -267,27 +364,35 @@ func (r *Rclone) OpenFile(ctx context.Context, filePath string) (io.ReadCloser, 
 	return reader, size, nil
 }
 
+// getFileSize reads one path with "lsjson --stat". A missing file reports
+// os.ErrNotExist and a directory is an error: returning a zero size with no
+// error would hand the caller an empty reader for a path that does not
+// exist.
 func (r *Rclone) getFileSize(ctx context.Context, remotePath string) (int64, error) {
 	args := r.buildBaseArgs()
-	args = append(args, "lsjson", remotePath)
+	args = append(args, "lsjson", "--stat", remotePath)
 
 	cmd := exec.CommandContext(ctx, "rclone", args...)
-	var stdout bytes.Buffer
+	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
 
 	if err := cmd.Run(); err != nil {
-		return 0, err
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 3 {
+			return 0, fmt.Errorf("%s: %w", remotePath, os.ErrNotExist)
+		}
+		return 0, fmt.Errorf("rclone lsjson --stat %s: %w: %s", remotePath, err, strings.TrimSpace(stderr.String()))
 	}
 
-	var items []lsjsonItem
-	if err := json.Unmarshal(stdout.Bytes(), &items); err != nil {
-		return 0, err
+	var item lsjsonItem
+	if err := json.Unmarshal(stdout.Bytes(), &item); err != nil {
+		return 0, fmt.Errorf("decode rclone lsjson --stat %s: %w", remotePath, err)
 	}
-
-	if len(items) > 0 {
-		return items[0].Size, nil
+	if item.IsDir {
+		return 0, fmt.Errorf("%s is a directory, not a file", remotePath)
 	}
-	return 0, nil
+	return item.Size, nil
 }
 
 type rcloneCatReader struct {
@@ -316,3 +421,7 @@ func (r *rcloneCatReader) Close() error {
 	}
 	return nil
 }
+
+// Close releases nothing: every rclone call is a short-lived process. It
+// exists so every storage satisfies StorageCloser.
+func (r *Rclone) Close() {}

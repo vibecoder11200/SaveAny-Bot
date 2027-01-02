@@ -2,9 +2,9 @@ package s3
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
-	"strings"
 
 	"github.com/charmbracelet/log"
 	"github.com/krau/SaveAny-Bot/common/utils/fsutil"
@@ -50,6 +50,16 @@ func (m *S3) Init(ctx context.Context, cfg storconfig.StorageConfig) error {
 	return nil
 }
 
+// Test verifies that the bucket is still reachable with the configured
+// credentials. Init performs the same check once; a connection test may run
+// long after that, so it asks again instead of trusting the boot state.
+func (m *S3) Test(ctx context.Context) error {
+	if err := m.client.HeadBucket(ctx); err != nil {
+		return fmt.Errorf("s3 bucket %s is not accessible: %w", m.config.BucketName, err)
+	}
+	return nil
+}
+
 func (m *S3) Type() storenum.StorageType {
 	return storenum.S3
 }
@@ -63,19 +73,26 @@ func (m *S3) JoinStoragePath(p string) (string, error) {
 }
 
 func (m *S3) Save(ctx context.Context, r io.Reader, storagePath string) error {
-	m.logger.Infof("Saving file from reader to %s", storagePath)
-	candidate, err := m.JoinStoragePath(storagePath)
-	if err != nil {
-		return err
-	}
+	_, err := m.SaveWithPath(ctx, r, storagePath)
+	return err
+}
 
+// SaveWithPath uploads a reader and reports the key it actually wrote. A
+// conditional create that loses the race to another writer moves on to the
+// next candidate instead of failing the task, so two saves of the same name
+// both keep their bytes.
+func (m *S3) SaveWithPath(ctx context.Context, r io.Reader, storagePath string) (string, error) {
+	m.logger.Infof("Saving file from reader to %s", storagePath)
+	relative, err := storagetypes.SecureJoin("", storagePath)
+	if err != nil {
+		return "", err
+	}
 	overwrite, _ := ctx.Value(ctxkey.OverwriteExisting).(bool)
+	candidate := relative
 	if !overwrite {
-		candidate, err = fsutil.UniquePath(strings.TrimPrefix(m.config.BasePath, "/"), storagePath, func(c string) (bool, error) {
-			return m.existsKey(ctx, c)
-		}, 10)
+		candidate, err = m.uniqueKey(ctx, relative)
 		if err != nil {
-			return err
+			return "", err
 		}
 	}
 
@@ -86,16 +103,51 @@ func (m *S3) Save(ctx context.Context, r io.Reader, storagePath string) error {
 		}
 	}
 
-	if overwrite {
-		err = m.client.Put(ctx, candidate, r, size)
-	} else {
-		err = m.client.PutIfAbsent(ctx, candidate, r, size)
+	for attempt := 0; ; attempt++ {
+		key, err := m.JoinStoragePath(candidate)
+		if err != nil {
+			return "", err
+		}
+		if overwrite {
+			err = m.client.Put(ctx, key, r, size)
+		} else {
+			err = m.client.PutIfAbsent(ctx, key, r, size)
+		}
+		if err == nil {
+			return candidate, nil
+		}
+		if overwrite || !errors.Is(err, storagetypes.ErrAlreadyExists) {
+			return "", fmt.Errorf("failed to upload file to S3: %w", err)
+		}
+		// The key is taken. Only a rewindable reader can be sent again.
+		seeker, seekable := r.(io.Seeker)
+		if !seekable || attempt >= maxCandidateAttempts {
+			return "", fmt.Errorf("failed to upload file to S3: %w", err)
+		}
+		if _, serr := seeker.Seek(0, io.SeekStart); serr != nil {
+			return "", fmt.Errorf("failed to rewind reader for the next S3 candidate: %w", serr)
+		}
+		candidate, err = m.uniqueKey(ctx, relative)
+		if err != nil {
+			return "", err
+		}
 	}
-	if err != nil {
-		return fmt.Errorf("failed to upload file to S3: %w", err)
-	}
+}
 
-	return nil
+// maxCandidateAttempts bounds how many keys one save probes after losing
+// conditional creates to concurrent writers.
+const maxCandidateAttempts = 10
+
+// uniqueKey resolves the next free key for a storage path relative to the
+// configured base, skipping every key that already exists.
+func (m *S3) uniqueKey(ctx context.Context, relative string) (string, error) {
+	return fsutil.UniquePath("", relative, func(c string) (bool, error) {
+		key, err := m.JoinStoragePath(c)
+		if err != nil {
+			return false, err
+		}
+		return m.existsKey(ctx, key)
+	}, maxCandidateAttempts)
 }
 
 func (m *S3) Exists(ctx context.Context, storagePath string) (bool, error) {
@@ -110,4 +162,11 @@ func (m *S3) Exists(ctx context.Context, storagePath string) (bool, error) {
 
 func (m *S3) existsKey(ctx context.Context, key string) (bool, error) {
 	return m.client.Exists(ctx, key)
+}
+
+// Close releases the idle keep-alive connections held by the client.
+func (m *S3) Close() {
+	if m.client != nil {
+		m.client.CloseIdleConnections()
+	}
 }

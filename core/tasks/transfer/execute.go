@@ -92,12 +92,27 @@ func (t *Task) processElement(ctx context.Context, elem TaskElement) error {
 
 	ctx = context.WithValue(ctx, ctxkey.ContentLength, size)
 
-	if config.C().Stream {
-		// Streamed transfer has no local file to hash — the hash layer is
-		// N/A on this branch by design.
-		if err := elem.TargetStorage.Save(ctx, reader, storagePath); err != nil {
+	stream := config.C().Stream
+	if stream {
+		if noStream, ok := elem.TargetStorage.(storage.StorageCannotStream); ok {
+			// A streamed save cannot be replayed: the backend would have to
+			// ask the reader to start over after a failure it can no longer
+			// see. Stage on disk instead of pretending to stream.
+			logger.Infof("Target storage cannot stream (%s), staging the file on disk", noStream.CannotStream())
+			stream = false
+		}
+	}
+
+	if stream {
+		// Streamed transfer has no local file to hash and the element carries
+		// no Telegram file id, so there is nothing a dedup row could key on.
+		// The saved path is still reported, because a backend may have
+		// resolved a conflict and stored the file under another name.
+		savedPath, err := storage.SaveWithPath(ctx, elem.TargetStorage, reader, storagePath)
+		if err != nil {
 			return fmt.Errorf("failed to upload file to storage: %w", err)
 		}
+		logger.Infof("Streamed upload stored as %s", savedPath)
 	} else {
 		logger.Info("Downloading to temporary file for ReadSeeker support")
 		tempFile, err := t.downloadToTemp(reader, elem.FileInfo.Name)
@@ -120,10 +135,11 @@ func (t *Task) processElement(ctx context.Context, elem TaskElement) error {
 			logger.Infof("dedup skip: %s already saved", elem.FileInfo.Name)
 		} else {
 			logger.Infof("Uploading file to storage (size: %d bytes)", size)
-			if err := elem.TargetStorage.Save(ctx, tempFile, storagePath); err != nil {
+			savedPath, err := storage.SaveWithPath(ctx, elem.TargetStorage, tempFile, storagePath)
+			if err != nil {
 				return fmt.Errorf("failed to upload file to storage: %w", err)
 			}
-			database.RecordDedupAfterUpload(ctx, logger, t.UserID, targetID, "", uploadHash, size, storagePath)
+			database.RecordDedupAfterUpload(ctx, logger, t.UserID, targetID, "", uploadHash, size, savedPath)
 		}
 	}
 

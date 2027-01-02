@@ -1,7 +1,7 @@
 ---
 phase: 3
 title: "Storage Reliability"
-status: pending
+status: done
 priority: P1
 effort: "4d"
 dependencies: [1]
@@ -58,15 +58,15 @@ go test -count=1 -tags=e2e ./e2e/...
 
 ## Acceptance Criteria
 
-- [ ] Storage Test succeeds on fresh S3/WebDAV/Alist/Rclone destinations and still fails on broken config.
-- [ ] A save that collides returns the actual path; sidecar, dedup and history use it for local, Alist, WebDAV, S3, Rclone and Telegram (single **and** batch/album).
-- [ ] Saving the same Telegram album twice produces two distinct, ledger-recorded album groups; no untracked duplicate.
-- [ ] `common/upload` still selects Telegram's native progress after Telegram gains `SaveWithPath`.
-- [ ] Alist/Rclone same-process concurrent saves never overwrite (no-clobber test); S3 candidate retry works.
-- [ ] `Exists` returns errors for DB failures/unbound storage; saves do not silently lose ledger/dedup rows on bookkeeping failure.
-- [ ] Rclone `OpenFile` on a missing path returns `ErrNotExist`.
-- [ ] Transfer stream mode works into S3/WebDAV (temp-file fallback) and records the real path.
-- [ ] Repeated reloads do not leak Alist goroutines.
+- [x] Storage Test succeeds on fresh S3/WebDAV/Alist/Rclone destinations and still fails on broken config.
+- [x] A save that collides returns the actual path; sidecar, dedup and history use it for local, Alist, WebDAV, S3, Rclone and Telegram (single **and** batch/album).
+- [x] Saving the same Telegram album twice produces two distinct, ledger-recorded album groups; no untracked duplicate.
+- [x] `common/upload` still selects Telegram's native progress after Telegram gains `SaveWithPath`.
+- [x] Alist/Rclone same-process concurrent saves never overwrite (no-clobber test); S3 candidate retry works.
+- [x] `Exists` returns errors for DB failures/unbound storage; saves do not silently lose ledger/dedup rows on bookkeeping failure.
+- [x] Rclone `OpenFile` on a missing path returns `ErrNotExist`.
+- [x] Transfer stream mode works into S3/WebDAV (temp-file fallback) and records the real path.
+- [x] Repeated reloads do not leak Alist goroutines.
 
 ## Risks & Rollback
 
@@ -75,25 +75,61 @@ go test -count=1 -tags=e2e ./e2e/...
 - Alist rename-based publish may be unsupported on some backends; fall back to `ErrNotSupported`/documented residual race rather than pretending atomicity.
 - Rollback: revert the phase commit; no schema change (message metadata is phase 5).
 
-## Progress — 2027-01-02 (partial)
+## Progress — 2027-01-02
 
-Landed and verified (full Go suite green):
+All tasks landed; `go build ./...`, `go build -tags=no_jsparser ./...`,
+`go vet ./...` and `go test -count=1 ./...` are green.
 
-- Task 1 — `StorageTester` now exists for local (base stat), Alist (authenticated
-  `fs/get`), WebDAV (PROPFIND; 404 = reachable) and S3 (`HeadBucket`), with
-  compile-time assertions and tests for local and WebDAV. Rclone uses `lsjson`.
-- Task 2 — `StorageProgressSaver.SaveWithProgress` returns `(string, error)`;
-  Telegram returns the stored path and every caller records it.
-- Task 3 — `StorageBatchProgressSaver.SaveBatchWithProgress` returns `([]string, error)`;
-  Telegram maps album/fallback results back to input positions, and
-  `batchtfile` records the returned path per element.
-- Task 8 — Rclone `getFileSize` uses `lsjson --stat`, reports `os.ErrNotExist`
-  for a missing path and refuses a directory, so `OpenFile` can no longer
-  return an empty reader with a nil error.
-- Task 11 — single and batch dedup/history now use the backend-reported path
-  instead of overwriting it with the requested one.
+- Task 1 — `StorageTester` for local (base stat), Alist (authenticated
+  `fs/get`), WebDAV (PROPFIND; 404 = reachable), S3 (`HeadBucket`) and Rclone
+  (`lsjson`), with compile-time assertions and destination tests.
+- Task 2 — `SaveWithProgress` returns `(string, error)`; every caller records
+  the returned path, and `common/upload` prefers native progress.
+- Task 3 — `SaveBatchWithProgress` returns `([]string, error)`; Telegram maps
+  album and fallback results back to input positions.
+- Task 4 — the database ID is bound in `Init` from `cfg.GetID()`. Ledger calls
+  use it; a name lookup remains only as a fallback for instances built without
+  `Init`, and an unbound storage returns `storagetypes.ErrStorageIDUnbound`
+  instead of bookkeeping under storage 0.
+- Task 5 — Telegram claims a ledger row before sending (`ClaimTelegramSaved`,
+  unique index as the atomic claim), takes the next free `name_N.ext` when the
+  name is taken, releases the claim when the send fails, and keeps it on
+  success. `SaveWithPath` and the album path return the resolved names;
+  overwrite saves skip the claim and record the path afterwards.
+- Task 6 — `TelegramSavedExists` returns `(bool, error)` and DB failures
+  propagate; `Exists` refuses to answer for an unbound storage. A claim is
+  written before the send, so a successful upload cannot lose its ledger row;
+  the two post-send records (resend, overwrite) log instead of failing a task
+  whose file is already in the chat.
+- Task 7 — Alist uploads to a hidden staging name and publishes with
+  `fs/rename` (no overwrite) under a process-wide lock; Rclone streams to a
+  staging name and publishes with `moveto` under the same kind of lock, with a
+  tested candidate walk. S3 retries the next key on `ErrAlreadyExists`. The
+  cross-process race is documented as residual for Alist and Rclone.
+- Task 8 — Rclone `getFileSize` uses `lsjson --stat`, reports
+  `os.ErrNotExist` for a missing path and refuses a directory.
+- Task 9 — S3 and WebDAV implement `CannotStream`; the transfer stream branch
+  skips them and stages on disk, and every transfer save goes through
+  `SaveWithPath` so dedup records the resolved name.
+- Task 10 — `Reload` retires the previous generation with a grace window
+  (`retiredGrace`), `sweepRetired` closes expired generations, `CloseAll`
+  drains what is left, every backend satisfies `StorageCloser` (allocation
+  closes idle connections), and a reload test asserts the Alist refresh
+  goroutines and their idle connections are released.
+- Task 11 — single, batch, stream and upload flows record the backend-reported
+  path; the `savedPath = t.Path` overwrites are gone.
 
-Still open: task 4 (storage ID bound at `Init`), task 5 (Telegram path
-reservation before send), task 6 (`Exists` error propagation, ledger failures),
-task 7 (Alist/Rclone no-clobber), task 9 (`CannotStream` for S3/WebDAV plus the
-transfer stream branch), task 10 (close retired generations on `Reload`).
+Tests added: `storage/s3/s3_test.go` (candidate selection and the lost-race
+retry), `storage/alist/alist_test.go` (no-clobber publish, four concurrent
+saves, no staging leftovers), `storage/webdav/save_path_test.go` (conflict
+resolution and the reported path), `storage/rclone/rclone_test.go` (candidate
+walk, publish failure, attempt limit), `storage/telegram/claim_test.go`
+(suffixed claims keep the chat prefix, unbound storage refuses ledger work),
+`storage/load_test.go` (grace sweep, no Alist goroutine growth across reloads),
+`database/telegram_saved_test.go` (claim decides the winner, release frees it)
+and `pkg/storagetypes/path_test.go` (`RelativeToBase`, `CandidatePath`).
+
+Not verified here: `go test -race` cannot link in this environment (the Go cgo
+tool fails with "exit status 2"), the e2e suite needs live Telegram
+credentials, and the Rclone tests cover the candidate walk rather than a real
+remote because the `rclone` binary is absent.

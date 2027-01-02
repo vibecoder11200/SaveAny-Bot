@@ -413,7 +413,7 @@ func (t *Task) saveBatchItems(ctx context.Context, successElems []*TaskElement, 
 	logger := log.FromContext(ctx).WithPrefix(fmt.Sprintf("batch_upload[%s]", t.ID))
 	t.startUpload(ctx)
 	if progressSaver, ok := successElems[0].Storage.(storage.StorageBatchProgressSaver); ok {
-		err := progressSaver.SaveBatchWithProgress(ctx, items, func(index int, uploaded, total int64) {
+		savedPaths, err := progressSaver.SaveBatchWithProgress(ctx, items, func(index int, uploaded, total int64) {
 			if index < 0 || index >= len(successElems) {
 				return
 			}
@@ -429,6 +429,10 @@ func (t *Task) saveBatchItems(ctx context.Context, successElems []*TaskElement, 
 		for index, elem := range successElems {
 			t.uploadCallback(ctx, elem.ID)(items[index].Size, items[index].Size)
 			t.markItemCompleted(elem.ID)
+			// Record the path the backend actually wrote, not the requested one.
+			if index < len(savedPaths) && savedPaths[index] != "" {
+				elem.Path = savedPaths[index]
+			}
 			t.recordDedupAfterUpload(ctx, logger, elem, items[index].Size)
 		}
 		t.notifyStateChange(ctx)
@@ -709,8 +713,9 @@ func (t *Task) processElement(ctx context.Context, elem *TaskElement) error {
 		defer file.Close()
 		onProgress(0, fileStat.Size())
 		if progressSaver, ok := elem.Storage.(storage.StorageProgressSaver); ok {
-			err = progressSaver.SaveWithProgress(vctx, file, elem.Path, onProgress)
-			savedPath = elem.Path
+			// The backend reports the path it actually wrote, which may differ
+			// from the requested one after conflict resolution.
+			savedPath, err = progressSaver.SaveWithProgress(vctx, file, elem.Path, onProgress)
 		} else {
 			savedPath, err = storage.SaveWithPath(vctx, elem.Storage, ioutil.NewProgressReader(file, fileStat.Size(), onProgress), elem.Path)
 		}

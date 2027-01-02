@@ -40,3 +40,38 @@ func TestSecureJoin(t *testing.T) {
 		})
 	}
 }
+
+func TestRelativeToBase(t *testing.T) {
+	tests := []struct {
+		base, full, want string
+	}{
+		{"/data", "/data/album/photo.jpg", "album/photo.jpg"},
+		{"data", "/data/album/photo.jpg", "album/photo.jpg"},
+		{"", "/album/photo.jpg", "album/photo.jpg"},
+		{"/", "album/photo.jpg", "album/photo.jpg"},
+		{"/data", "/other/album/photo.jpg", "other/album/photo.jpg"},
+		{"/data", "/data", ""},
+	}
+	for _, tt := range tests {
+		if got := RelativeToBase(tt.base, tt.full); got != tt.want {
+			t.Errorf("RelativeToBase(%q, %q) = %q, want %q", tt.base, tt.full, got, tt.want)
+		}
+	}
+}
+
+func TestCandidatePath(t *testing.T) {
+	tests := []struct {
+		full    string
+		attempt int
+		want    string
+	}{
+		{"album/photo.jpg", 1, "album/photo_1.jpg"},
+		{"/data/album/photo.jpg", 2, "/data/album/photo_2.jpg"},
+		{"noext", 1, "noext_1"},
+	}
+	for _, tt := range tests {
+		if got := CandidatePath(tt.full, tt.attempt); got != tt.want {
+			t.Errorf("CandidatePath(%q, %d) = %q, want %q", tt.full, tt.attempt, got, tt.want)
+		}
+	}
+}

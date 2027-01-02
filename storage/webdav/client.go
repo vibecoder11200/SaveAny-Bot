@@ -168,6 +168,11 @@ func (c *Client) MkDir(ctx context.Context, dirPath string) error {
 		}
 		resp.Body.Close()
 
+		// 405 means the collection already exists (another save created it
+		// between the probe and this request), which is the outcome we want.
+		if resp.StatusCode == http.StatusMethodNotAllowed {
+			continue
+		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			return fmt.Errorf("MKCOL %s: %s", current, resp.Status)
 		}
@@ -260,4 +265,18 @@ func (c *Client) ReadFile(ctx context.Context, filePath string) (io.ReadCloser, 
 	}
 
 	return resp.Body, resp.ContentLength, nil
+}
+
+// CloseIdleConnections releases the keep-alive connections held by both the
+// metadata and the upload client.
+func (c *Client) CloseIdleConnections() {
+	if c == nil {
+		return
+	}
+	if c.httpClient != nil {
+		c.httpClient.CloseIdleConnections()
+	}
+	if c.uploadHTTPClient != nil {
+		c.uploadHTTPClient.CloseIdleConnections()
+	}
 }

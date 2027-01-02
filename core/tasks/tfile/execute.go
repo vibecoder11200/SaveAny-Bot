@@ -154,8 +154,9 @@ func (t *Task) Execute(ctx context.Context) (err error) {
 			uploadProgress.OnUploadProgress(vctx, t, uploaded, total)
 		}
 		if progressSaver, ok := t.Storage.(storage.StorageProgressSaver); ok {
-			err = progressSaver.SaveWithProgress(vctx, file, t.Path, onProgress)
-			savedPath = t.Path
+			// The backend reports the path it actually wrote, which may differ
+			// from the requested one after conflict resolution.
+			savedPath, err = progressSaver.SaveWithProgress(vctx, file, t.Path, onProgress)
 		} else {
 			var reader io.Reader = ioutil.NewProgressReader(file, fileStat.Size(), onProgress)
 			savedPath, err = storage.SaveWithPath(vctx, t.Storage, reader, t.Path)
