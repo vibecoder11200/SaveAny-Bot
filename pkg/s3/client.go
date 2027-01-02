@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -162,6 +163,125 @@ func (c *Client) Exists(ctx context.Context, key string) (bool, error) {
 	default:
 		return false, responseError("head object", resp)
 	}
+}
+
+// ObjectInfo is what HeadObject reports about one key.
+type ObjectInfo struct {
+	Size    int64
+	ModTime time.Time
+}
+
+// HeadObject reports the size and modification time of one key, or
+// os.ErrNotExist when the key is absent. Callers use it for Stat and to decide
+// whether a move was already completed.
+func (c *Client) HeadObject(ctx context.Context, key string) (ObjectInfo, error) {
+	url, err := c.buildURL(key)
+	if err != nil {
+		return ObjectInfo{}, err
+	}
+	resp, err := c.doRetry(ctx, func() (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
+		if err != nil {
+			return nil, err
+		}
+		if err := signRequest(req, c.region, c.accessKey, c.secretKey, hashSHA256(nil)); err != nil {
+			return nil, err
+		}
+		return req, nil
+	}, true)
+	if err != nil {
+		return ObjectInfo{}, err
+	}
+	defer closeBody(resp.Body)
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound:
+		return ObjectInfo{}, os.ErrNotExist
+	default:
+		return ObjectInfo{}, responseError("head object", resp)
+	}
+	info := ObjectInfo{}
+	if resp.ContentLength > 0 {
+		info.Size = resp.ContentLength
+	}
+	if modified := resp.Header.Get("Last-Modified"); modified != "" {
+		if parsed, err := http.ParseTime(modified); err == nil {
+			info.ModTime = parsed
+		}
+	}
+	return info, nil
+}
+
+// DeleteObject removes one key. A missing key is not an error: the caller asked
+// for it to be gone, and it is.
+func (c *Client) DeleteObject(ctx context.Context, key string) error {
+	url, err := c.buildURL(key)
+	if err != nil {
+		return err
+	}
+	resp, err := c.doRetry(ctx, func() (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodDelete, url, nil)
+		if err != nil {
+			return nil, err
+		}
+		if err := signRequest(req, c.region, c.accessKey, c.secretKey, hashSHA256(nil)); err != nil {
+			return nil, err
+		}
+		return req, nil
+	}, true)
+	if err != nil {
+		return err
+	}
+	defer closeBody(resp.Body)
+	if resp.StatusCode >= 300 && resp.StatusCode != http.StatusNotFound {
+		return responseError("delete object", resp)
+	}
+	return nil
+}
+
+// CopyObject copies one key server-side. ifAbsent maps to the conditional
+// copy header, so a target created concurrently is reported as ErrAlreadyExists
+// instead of being replaced.
+func (c *Client) CopyObject(ctx context.Context, sourceKey, targetKey string, ifAbsent bool) error {
+	url, err := c.buildURL(targetKey)
+	if err != nil {
+		return err
+	}
+	source := "/" + c.bucket + "/" + escapePath(sourceKey)
+	resp, err := c.doRetry(ctx, func() (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("x-amz-copy-source", source)
+		if ifAbsent {
+			req.Header.Set("x-amz-copy-source-if-none-match", "*")
+		}
+		if err := signRequest(req, c.region, c.accessKey, c.secretKey, hashSHA256(nil)); err != nil {
+			return nil, err
+		}
+		return req, nil
+	}, true)
+	if err != nil {
+		return err
+	}
+	defer closeBody(resp.Body)
+	if resp.StatusCode == http.StatusPreconditionFailed {
+		return storagetypes.ErrAlreadyExists
+	}
+	if resp.StatusCode >= 300 {
+		return responseError("copy object", resp)
+	}
+	// S3 answers a failed copy with 200 and an <Error> document, so the body
+	// decides whether the copy happened.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8192))
+	if err != nil {
+		return fmt.Errorf("copy object: read response: %w", err)
+	}
+	if bytes.Contains(body, []byte("<Error>")) {
+		return fmt.Errorf("copy object %s -> %s failed: %s", sourceKey, targetKey, strings.TrimSpace(string(body)))
+	}
+	return nil
 }
 
 func (c *Client) Put(ctx context.Context, key string, r io.Reader, size int64) error {

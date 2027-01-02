@@ -7,7 +7,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path"
 	"strings"
+	"time"
 
 	"github.com/krau/SaveAny-Bot/pkg/enums/ctxkey"
 	"github.com/krau/SaveAny-Bot/pkg/storagetypes"
@@ -28,6 +31,9 @@ const (
 	WebdavMethodPropfind WebdavMethod = "PROPFIND"
 	WebdavMethodPut      WebdavMethod = "PUT"
 	WebdavMethodGet      WebdavMethod = "GET"
+	WebdavMethodDelete   WebdavMethod = "DELETE"
+	WebdavMethodCopy     WebdavMethod = "COPY"
+	WebdavMethodMove     WebdavMethod = "MOVE"
 )
 
 // WebDAV XML structures for PROPFIND response
@@ -265,6 +271,143 @@ func (c *Client) ReadFile(ctx context.Context, filePath string) (io.ReadCloser, 
 	}
 
 	return resp.Body, resp.ContentLength, nil
+}
+
+// Stat reports one remote path with a Depth 0 PROPFIND, so a file lookup does
+// not transfer its siblings.
+func (c *Client) Stat(ctx context.Context, remotePath string) (storagetypes.FileInfo, error) {
+	req, err := c.newRequest(ctx, WebdavMethodPropfind, strings.Trim(remotePath, "/"), nil)
+	if err != nil {
+		return storagetypes.FileInfo{}, err
+	}
+	req.Header.Set("Depth", "0")
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return storagetypes.FileInfo{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return storagetypes.FileInfo{}, os.ErrNotExist
+	}
+	if resp.StatusCode != http.StatusMultiStatus {
+		return storagetypes.FileInfo{}, fmt.Errorf("PROPFIND: %s", resp.Status)
+	}
+	var multistatus Multistatus
+	if err := xml.NewDecoder(resp.Body).Decode(&multistatus); err != nil {
+		return storagetypes.FileInfo{}, fmt.Errorf("failed to decode PROPFIND response: %w", err)
+	}
+	if len(multistatus.Responses) == 0 {
+		return storagetypes.FileInfo{}, os.ErrNotExist
+	}
+	entry := multistatus.Responses[0].Propstat.Prop
+	var modTime time.Time
+	if entry.GetLastModified != "" {
+		if parsed, err := time.Parse(time.RFC1123, entry.GetLastModified); err == nil {
+			modTime = parsed
+		}
+	}
+	name := entry.DisplayName
+	if name == "" {
+		name = path.Base(strings.TrimSuffix(remotePath, "/"))
+	}
+	return storagetypes.FileInfo{
+		Name:    name,
+		Path:    strings.Trim(remotePath, "/"),
+		Size:    entry.GetContentLength,
+		IsDir:   entry.ResourceType.IsCollection(),
+		ModTime: modTime,
+	}, nil
+}
+
+// Delete removes one resource. A collection is refused locally: RFC 4918 makes
+// a collection DELETE recursive, so the server would remove the whole tree.
+func (c *Client) Delete(ctx context.Context, remotePath string) error {
+	info, err := c.Stat(ctx, remotePath)
+	if err != nil {
+		return err
+	}
+	if info.IsDir {
+		return fmt.Errorf("%w: %s", storagetypes.ErrDirectory, remotePath)
+	}
+	req, err := c.newRequest(ctx, WebdavMethodDelete, strings.Trim(remotePath, "/"), nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+		return nil
+	case resp.StatusCode == http.StatusNotFound:
+		return os.ErrNotExist
+	default:
+		return fmt.Errorf("DELETE %s: %s", remotePath, resp.Status)
+	}
+}
+
+// Copy copies one resource. Overwrite is carried as the RFC 4918 Overwrite
+// header, so the server refuses to replace an existing target on its own.
+func (c *Client) Copy(ctx context.Context, sourcePath, targetPath string, overwrite bool) error {
+	return c.copyOrMove(ctx, WebdavMethodCopy, sourcePath, targetPath, overwrite)
+}
+
+// Move moves one resource under the same Overwrite rule as Copy.
+func (c *Client) Move(ctx context.Context, sourcePath, targetPath string, overwrite bool) error {
+	return c.copyOrMove(ctx, WebdavMethodMove, sourcePath, targetPath, overwrite)
+}
+
+func (c *Client) copyOrMove(ctx context.Context, method WebdavMethod, sourcePath, targetPath string, overwrite bool) error {
+	sourcePath = strings.Trim(sourcePath, "/")
+	targetPath = strings.Trim(targetPath, "/")
+	if sourcePath == targetPath {
+		return nil
+	}
+	destination, err := c.absoluteURL(targetPath)
+	if err != nil {
+		return err
+	}
+	req, err := c.newRequest(ctx, method, sourcePath, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Destination", destination)
+	if overwrite {
+		req.Header.Set("Overwrite", "T")
+	} else {
+		req.Header.Set("Overwrite", "F")
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+		return nil
+	case resp.StatusCode == http.StatusNotFound:
+		return os.ErrNotExist
+	case !overwrite && (resp.StatusCode == http.StatusPreconditionFailed || resp.StatusCode == http.StatusConflict):
+		return storagetypes.ErrAlreadyExists
+	default:
+		return fmt.Errorf("%s %s: %s", method, sourcePath, resp.Status)
+	}
+}
+
+// absoluteURL returns the full URL of a resource path, used for the Destination
+// header of COPY and MOVE.
+func (c *Client) absoluteURL(remotePath string) (string, error) {
+	u, err := url.Parse(c.BaseURL)
+	if err != nil {
+		return "", err
+	}
+	if u.Path == "" {
+		u.Path = "/"
+	}
+	escapedPath := (&url.URL{Path: remotePath}).EscapedPath()
+	return u.JoinPath(escapedPath).String(), nil
 }
 
 // CloseIdleConnections releases the keep-alive connections held by both the

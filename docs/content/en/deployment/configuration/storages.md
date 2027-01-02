@@ -12,6 +12,47 @@ Storage names can contain spaces, Unicode, and symbols (up to 64 characters, exc
 
 A save never replaces an existing file unless an overwrite was requested. When the target name is taken, the file is stored under the next free name (`photo_1.jpg`, `photo_2.jpg`, and so on), and the task, its metadata sidecar, and the history row all record that resolved name. Each backend detects the conflict in its own way: local disk, S3, WebDAV and Telegram claim the name before writing (Telegram through its save ledger), Alist uploads beside the destination and publishes the file with a no-clobber rename, and Rclone uploads to a staging name and moves it into place. For Alist and Rclone the re-check and the publish happen inside one process-wide lock, so two concurrent saves from this bot never overwrite each other; another program writing the same path at the same moment can still win, and the next save resolves that by choosing another name.
 
+## File operations
+
+Each backend supports the operations it can actually perform, and the API and the
+console read that list from the live instance instead of a table:
+
+| Backend | Stat | Delete | Copy | Move |
+|---|---|---|---|---|
+| local | yes | files only | yes | yes (rename) |
+| Alist | yes | files only | yes | yes |
+| WebDAV | yes | files only | yes | yes |
+| S3 | yes | yes | yes (server-side) | copy + delete |
+| Rclone | yes | yes | yes | `moveto` |
+| Telegram | yes (ledger) | mapped rows only | forward | copy + delete |
+
+Deletion is never recursive. A directory path is refused by every backend, so a
+single request cannot remove a tree; WebDAV collections are refused before the
+request is sent because a collection `DELETE` is recursive by specification.
+
+Copies and moves never pick a name on their own. An occupied target answers a
+conflict unless the caller asks to overwrite it, and overwriting replaces the
+target instead of leaving both files. S3, Rclone and Telegram cannot move
+atomically: they copy and then delete, and the move is recorded in the database
+before the copy and cleared after the delete. A start that finds such a record
+finishes the move — it removes the source when the target holds the same object,
+and abandons the record when the target holds something else so the source is
+never deleted by mistake.
+
+Deleting a file also drops its dedup and saved-path rows, so saving the same
+content again works instead of being skipped as already present.
+
+Telegram can only act on the paths it saved after message ids were recorded. A
+row saved by an older release, or a split upload where one path became several
+messages, has no single message to change: reading and listing it works, while
+delete, copy and move answer `not_supported`. Those files stay in the chat and
+can still be re-sent.
+
+The browser in the console, and the storage file routes of the API, need an
+explicit `web.api_token` for the destructive operations. Without it they answer
+`403 not_configured` rather than accepting the process token that is printed at
+boot.
+
 ## Alist
 
 `type=alist`

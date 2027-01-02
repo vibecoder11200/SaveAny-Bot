@@ -84,8 +84,13 @@ func forkSchemaMissing(ctx context.Context) bool {
 	m := db.WithContext(ctx).Migrator()
 	return !m.HasTable(&SavedFileDedup{}) ||
 		!m.HasTable(&TelegramSavedFile{}) ||
+		!m.HasTable(&TelegramMediaGroup{}) ||
+		!m.HasTable(&TelegramMediaGroupItem{}) ||
+		!m.HasTable(&FileMoveIntent{}) ||
 		!m.HasColumn(&User{}, "MediaFilter") ||
 		!m.HasColumn(&TaskRecord{}, "OwnerUserID") ||
+		!m.HasColumn(&TelegramSavedFile{}, "MessageID") ||
+		!m.HasColumn(&TelegramSavedFile{}, "Mapped") ||
 		!m.HasColumn(&WatchChat{}, "MediaType") ||
 		!m.HasColumn(&WatchChat{}, "StorageID") ||
 		!m.HasColumn(&WatchChat{}, "DirPath") ||

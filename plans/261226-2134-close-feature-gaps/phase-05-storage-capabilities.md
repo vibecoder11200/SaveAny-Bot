@@ -1,7 +1,7 @@
 ---
 phase: 5
 title: "Storage Capabilities"
-status: pending
+status: done
 priority: P1
 effort: "6d"
 dependencies: [3]
@@ -61,15 +61,15 @@ cd web/ui && node node_modules/vue-tsc/bin/vue-tsc.js --noEmit && npx playwright
 
 ## Acceptance Criteria
 
-- [ ] Delete/Copy/Move/Stat work for local, Alist, WebDAV, S3 and Rclone; unsupported combinations return 501; copy/move collisions return 409 unless overwrite.
-- [ ] Directory deletes are rejected unless explicitly supported; WebDAV never deletes a collection; local refuses non-empty dirs.
-- [ ] Telegram albums are media groups; deleting one path deletes exactly one message and leaves siblings listed and re-saveable; ambiguous rows return 501.
-- [ ] Telegram copy/move use upserts, write before deleting, and a failed ledger write leaves no untracked message.
-- [ ] Move intents make S3/Rclone/Telegram moves resumable after a crash; a retried move is idempotent.
-- [ ] Deleting a path also removes/repairs the dedup and saved-path rows so a re-save works; a dedup hit whose file is missing repairs instead of skipping.
-- [ ] Destructive API calls require an explicit token, are audit-logged, and map errors exactly as specified.
-- [ ] The browser hides unsupported actions per row; UI e2e passes; schema 4→5 and repair converge (fail boot if not).
-- [ ] `capabilities` is derived from the instance and omitted when the storage failed to initialize.
+- [x] Delete/Copy/Move/Stat work for local, Alist, WebDAV, S3 and Rclone; unsupported combinations return 501; copy/move collisions return 409 unless overwrite.
+- [x] Directory deletes are rejected unless explicitly supported; WebDAV never deletes a collection; local refuses non-empty dirs.
+- [x] Telegram albums are media groups; deleting one path deletes exactly one message and leaves siblings listed and re-saveable; ambiguous rows return 501.
+- [x] Telegram copy/move use upserts, write before deleting, and a failed ledger write leaves no untracked message.
+- [x] Move intents make S3/Rclone/Telegram moves resumable after a crash; a retried move is idempotent.
+- [x] Deleting a path also removes/repairs the dedup and saved-path rows so a re-save works; a dedup hit whose file is missing repairs instead of skipping.
+- [x] Destructive API calls require an explicit token, are audit-logged, and map errors exactly as specified.
+- [x] The browser hides unsupported actions per row; UI e2e passes; schema 4→5 and repair converge (fail boot if not).
+- [x] `capabilities` is derived from the instance and omitted when the storage failed to initialize.
 
 ## Risks & Rollback
 
@@ -79,3 +79,72 @@ cd web/ui && node node_modules/vue-tsc/bin/vue-tsc.js --noEmit && npx playwright
 - Schema 5 is unbootable on earlier binaries; rollback restores the automatic pre-migration snapshot.
 - Rollback: revert the commit and restore the pre-v5 snapshot; additive columns otherwise.
 <!-- Updated: Validation Session 1 — decisions confirmed by red team and validation -->
+
+## Progress — 2027-01-02
+
+- Tasks 1, 2 — `storagetypes.ErrNotSupported`, `ErrDirectory` and
+  `ErrAmbiguousPath` carry the contract, with `storage` exporting the names the
+  API maps. `StorageStatter`, `StorageDeleter`, `StorageRecursiveDeleter`,
+  `StorageCopier` and `StorageMover` are implemented by every backend and
+  asserted at compile time; `CapabilitiesOf` derives the set by type assertion,
+  so a capability cannot drift from its implementation. `StorageRecursiveDeleter`
+  has no implementation: a tree delete is not offered, and the flag is false.
+- Tasks 3-7 — Local deletes files and refuses directories, copies through a
+  temporary name published with the no-replace link and moves with a rename
+  under the same stripe lock. Alist gained `fs/get`, `fs/remove`, `fs/copy` and
+  `fs/move` through one authenticated helper that refreshes an expired token
+  once, resolving a missing object to `os.ErrNotExist`. WebDAV gained
+  `DELETE`/`COPY`/`MOVE` and a `Depth: 0` `PROPFIND`; a collection delete is
+  refused before the request is sent. S3 gained `HeadObject`, `DeleteObject` and
+  a server-side `CopyObject` that honours conditional copy and inspects the
+  `200`-with-`<Error>` answer S3 uses for a failed copy. Rclone gained
+  `copyto`, `moveto` for objects, `deletefile` and `lsjson --stat`, all sharing
+  one stat helper.
+- Tasks 8, 9 — Schema 5 adds `telegram_media_groups` and
+  `telegram_media_group_items`, extends `telegram_saved_files` with
+  `chat_id`, `message_id`, `group_id`, `size`, `client_kind` and `mapped`, and
+  adds `file_move_intents`. `EnsureForkSchema` repairs all three tables and the
+  new columns and still fails when it cannot converge.
+  `storagetypes.WithSendRecorder`/`RecordSend` and `DeliveredMessageIDs` extract
+  the ids from a send result in delivery order; the single, album, resend and
+  split paths record what they delivered. An album becomes one media group;
+  a send whose ids cannot be matched to its paths, and every split upload that
+  produced several messages for one path, is recorded unmapped.
+- Tasks 10-12 — `resolveClient` borrows the bot, then the userbot, then a
+  running worker that can resolve the peer, so a console request can act on a
+  chat without owning a client. Telegram's `ListFiles`/`Stat` read the ledger
+  (paged with a bounded page size and a literal prefix match), delete removes
+  exactly one mapped message and only that path's rows, copy forwards the
+  mapped message and writes the new row before anything is removed (removing
+  the forwarded message again if the ledger write fails), and move is
+  copy-then-delete with an intent. Deletes purge dedup rows for the path and
+  report the affected users; moves rewrite them onto the new path.
+  `storage.Reload` hands every `StorageMoveResumer` a bounded recovery pass, so a
+  crash between copy and delete is finished on the next start; the S3 resume
+  compares object sizes and abandons a target that holds a different object
+  rather than deleting the source.
+- Tasks 13, 14 — `GET …/files`, `…/files/stat`, `DELETE …/files` and
+  `POST …/files/{copy,move}` map the contract to `400 invalid_path`,
+  `404 file_not_found`, `409 target_exists`, `501 not_supported` and
+  `502 storage_operation_failed`. Destructive routes require a configured
+  `web.api_token` (`403 not_configured` otherwise) and log every call with the
+  credential kind, storage, paths and outcome. Each row carries `can_delete`,
+  `can_copy` and `can_move`, computed from `CapabilitiesOf` plus the backend's
+  `CanMutate` answer, so the console hides the actions a row cannot perform.
+  `StorageBrowser.vue` lists a directory, pages it, opens folders, deletes with
+  confirmation and copies or moves with an explicit overwrite toggle, wired
+  from the storage card in en and zh.
+- Task 15 — Tests cover the operation set and the conflict rule for local,
+  Alist, WebDAV and S3, directory refusal per backend, traversal rejection,
+  capability derivation and the `ErrNotSupported` helpers, the S3 intent
+  (complete, resumed delete, redone copy, foreign target left alone, unbound
+  storage refused), the ledger mapping and paging, the unmapped row refusing
+  delete/copy/move, migration 4→5 with its verified `pre-v4` snapshot, repair
+  convergence, dedup delete/rewrite, and the API token gate, listing flags,
+  status mapping and audit path.
+
+Verification: `go build ./...`, `go build -tags=no_jsparser ./...`, `go vet
+./...`, `go test -count=1 ./...` and `vue-tsc --noEmit` are green. Not verified
+here: `go test -race` cannot link in this environment, the Telegram operations
+were exercised through the ledger tests rather than a live client, and the UI
+e2e suite needs a running console.

@@ -249,7 +249,31 @@ func Reload(ctx context.Context) []error {
 	errorsMu.Unlock()
 
 	logger.Infof("successfully loaded %d storages", len(newStorages))
+	resumeInterruptedMoves(initCtx, logger, newStorages)
 	return out
+}
+
+// moveResumeTimeout bounds one storage's recovery pass so a slow remote cannot
+// hold the boot path open.
+const moveResumeTimeout = 2 * time.Minute
+
+// resumeInterruptedMoves finishes moves a crash left half-done. It runs off the
+// boot path: the storage is already usable, and a failed recovery is reported
+// rather than fatal.
+func resumeInterruptedMoves(ctx context.Context, logger *log.Logger, storages map[string]Storage) {
+	for name, st := range storages {
+		resumer, ok := st.(StorageMoveResumer)
+		if !ok {
+			continue
+		}
+		go func(name string, resumer StorageMoveResumer) {
+			resumeCtx, cancel := context.WithTimeout(ctx, moveResumeTimeout)
+			defer cancel()
+			if err := resumer.ResumeMoves(resumeCtx); err != nil {
+				logger.Warnf("Failed to resume interrupted moves for storage %s: %v", name, err)
+			}
+		}(name, resumer)
+	}
 }
 
 // CloseAll closes every initialized storage.

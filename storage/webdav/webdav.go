@@ -243,7 +243,72 @@ func (w *Webdav) OpenFile(ctx context.Context, filePath string) (io.ReadCloser, 
 	return reader, size, nil
 }
 
-// Close releases the idle keep-alive connections held by both HTTP clients.
+// Stat implements StorageStatter. The reported path is storage-relative, which
+// is the form the console and the ledger use.
+func (w *Webdav) Stat(ctx context.Context, storagePath string) (storagetypes.FileInfo, error) {
+	fullPath, err := w.JoinStoragePath(storagePath)
+	if err != nil {
+		return storagetypes.FileInfo{}, err
+	}
+	info, err := w.client.Stat(ctx, fullPath)
+	if err != nil {
+		return storagetypes.FileInfo{}, err
+	}
+	info.Path = storagetypes.RelativeToBase(w.config.BasePath, fullPath)
+	return info, nil
+}
+
+// Delete implements StorageDeleter. Collections are refused: a WebDAV DELETE on
+// a collection removes the whole subtree by specification.
+func (w *Webdav) Delete(ctx context.Context, storagePath string) error {
+	fullPath, err := w.JoinStoragePath(storagePath)
+	if err != nil {
+		return err
+	}
+	if err := w.client.Delete(ctx, fullPath); err != nil {
+		return fmt.Errorf("failed to delete %s: %w", storagePath, err)
+	}
+	return nil
+}
+
+// Copy implements StorageCopier.
+func (w *Webdav) Copy(ctx context.Context, sourcePath, targetPath string, overwrite bool) (string, error) {
+	return w.copyOrMove(ctx, w.client.Copy, sourcePath, targetPath, overwrite)
+}
+
+// Move implements StorageMover.
+func (w *Webdav) Move(ctx context.Context, sourcePath, targetPath string, overwrite bool) (string, error) {
+	return w.copyOrMove(ctx, w.client.Move, sourcePath, targetPath, overwrite)
+}
+
+func (w *Webdav) copyOrMove(
+	ctx context.Context,
+	op func(context.Context, string, string, bool) error,
+	sourcePath, targetPath string,
+	overwrite bool,
+) (string, error) {
+	source, err := w.JoinStoragePath(sourcePath)
+	if err != nil {
+		return "", err
+	}
+	target, err := w.JoinStoragePath(targetPath)
+	if err != nil {
+		return "", err
+	}
+	if source == target {
+		return storagetypes.RelativeToBase(w.config.BasePath, target), nil
+	}
+	if err := w.client.MkDir(ctx, path.Dir(target)); err != nil {
+		return "", fmt.Errorf("failed to create target directory: %w", err)
+	}
+	if err := op(ctx, source, target, overwrite); err != nil {
+		return "", fmt.Errorf("failed to publish %s: %w", targetPath, err)
+	}
+	return storagetypes.RelativeToBase(w.config.BasePath, target), nil
+}
+
+// Close releases nothing: files are opened per call and the HTTP clients'
+// idle connections are closed by Reload through CloseIdleConnections.
 func (w *Webdav) Close() {
 	if w.client == nil {
 		return

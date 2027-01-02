@@ -6,6 +6,7 @@ import AppIcon from '../components/AppIcon.vue'
 import LoadingButton from '../components/LoadingButton.vue'
 import PageHeader from '../components/PageHeader.vue'
 import PageLoading from '../components/PageLoading.vue'
+import StorageBrowser from '../components/StorageBrowser.vue'
 import StorageForm from '../components/StorageForm.vue'
 import { useModalHeightTransition } from '../composables/useModalHeightTransition'
 import { storageTypeIcon, storageTypeLabel } from '../storageFields'
@@ -23,6 +24,7 @@ const busy = ref(false)
 const testingId = ref(0)
 const removingId = ref(0)
 const editing = ref<StorageRecord | null>(null)
+const browsing = ref<StorageRecord | null>(null)
 const formOpen = ref(false)
 const storageModal = ref<HTMLElement | null>(null)
 const { startResize, endResize } = useModalHeightTransition(storageModal)
@@ -159,6 +161,10 @@ async function test(storage: StorageRecord) {
               <AppIcon name="plug" :size="14" />
               {{ t('common.actions.test') }}
             </LoadingButton>
+            <button class="btn small ghost" type="button" @click="browsing = storage">
+              <AppIcon name="folder" :size="14" />
+              {{ t('storages.browser.openFiles') }}
+            </button>
           </div>
           <button
             class="btn small danger"
@@ -213,6 +219,27 @@ async function test(storage: StorageRecord) {
               @resize-start="startResize"
               @resize-end="endResize"
             />
+          </div>
+        </div>
+      </Transition>
+    </Teleport>
+
+    <Teleport to="body">
+      <Transition name="modal">
+        <div v-if="browsing" class="modal-overlay" @click.self="browsing = null">
+          <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="storage-browser-title">
+            <div class="modal-head">
+              <h3 id="storage-browser-title" class="modal-title">{{ t('storages.browser.title') }}</h3>
+              <button
+                class="btn ghost icon small"
+                type="button"
+                :aria-label="t('common.close')"
+                @click="browsing = null"
+              >
+                <AppIcon name="close" :size="17" />
+              </button>
+            </div>
+            <StorageBrowser :storage="browsing" @close="browsing = null" />
           </div>
         </div>
       </Transition>

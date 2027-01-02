@@ -36,6 +36,18 @@ func (f *fakeAlist) writeJSON(w http.ResponseWriter, code int, message string, d
 	}
 }
 
+// hasChildren reports whether any recorded file lives under dirPath, which is
+// how this fake models a directory.
+func (f *fakeAlist) hasChildren(dirPath string) bool {
+	prefix := strings.TrimSuffix(dirPath, "/") + "/"
+	for candidate := range f.files {
+		if strings.HasPrefix(candidate, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func (f *fakeAlist) handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -48,9 +60,14 @@ func (f *fakeAlist) handler() http.Handler {
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			f.mu.Lock()
 			content, ok := f.files[body.Path]
+			isDir := f.hasChildren(body.Path)
 			f.mu.Unlock()
-			if !ok {
+			if !ok && !isDir {
 				f.writeJSON(w, http.StatusNotFound, "not found", nil)
+				return
+			}
+			if isDir {
+				f.writeJSON(w, http.StatusOK, "ok", map[string]any{"name": body.Path, "is_dir": true})
 				return
 			}
 			f.writeJSON(w, http.StatusOK, "ok", map[string]any{"name": body.Path, "size": len(content)})
@@ -92,6 +109,32 @@ func (f *fakeAlist) handler() http.Handler {
 			}
 			f.files[to] = content
 			delete(f.files, from)
+			f.writeJSON(w, http.StatusOK, "ok", nil)
+		case r.URL.Path == "/api/fs/copy", r.URL.Path == "/api/fs/move":
+			var body fsCopyMoveRequest
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				f.writeJSON(w, http.StatusBadRequest, "bad body", nil)
+				return
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			for _, name := range body.Names {
+				from := strings.TrimSuffix(body.SrcDir, "/") + "/" + name
+				to := strings.TrimSuffix(body.DstDir, "/") + "/" + name
+				content, ok := f.files[from]
+				if !ok {
+					f.writeJSON(w, http.StatusInternalServerError, "object not found", nil)
+					return
+				}
+				if _, exists := f.files[to]; exists && !body.Overwrite {
+					f.writeJSON(w, http.StatusInternalServerError, "file exists", nil)
+					return
+				}
+				f.files[to] = content
+				if r.URL.Path == "/api/fs/move" && from != to {
+					delete(f.files, from)
+				}
+			}
 			f.writeJSON(w, http.StatusOK, "ok", nil)
 		case r.URL.Path == "/api/fs/remove":
 			var body fsRemoveRequest

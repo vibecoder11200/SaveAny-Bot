@@ -71,7 +71,7 @@ func (l *Local) cleanStoragePath(storagePath string) (string, error) {
 		clean = ""
 	}
 	if clean != "" && !filepath.IsLocal(clean) {
-		return "", fmt.Errorf("local: storage path escapes base directory: %s", storagePath)
+		return "", fmt.Errorf("%w: local: %s", storagetypes.ErrPathEscape, storagePath)
 	}
 	return clean, nil
 }
@@ -350,6 +350,213 @@ func (l *Local) OpenFile(ctx context.Context, filePath string) (io.ReadCloser, i
 	}
 
 	return file, stat.Size(), nil
+}
+
+// Stat implements StorageStatter.
+func (l *Local) Stat(ctx context.Context, storagePath string) (storagetypes.FileInfo, error) {
+	clean, err := l.cleanStoragePath(storagePath)
+	if err != nil {
+		return storagetypes.FileInfo{}, err
+	}
+	lookup := clean
+	if lookup == "" {
+		lookup = "."
+	}
+	root, err := l.openRoot(false)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return storagetypes.FileInfo{}, os.ErrNotExist
+		}
+		return storagetypes.FileInfo{}, err
+	}
+	defer root.Close()
+	info, err := root.Stat(lookup)
+	if err != nil {
+		return storagetypes.FileInfo{}, err
+	}
+	name := info.Name()
+	if clean != "" {
+		name = filepath.Base(clean)
+	}
+	return storagetypes.FileInfo{
+		Name:    name,
+		Path:    filepath.ToSlash(clean),
+		Size:    info.Size(),
+		IsDir:   info.IsDir(),
+		ModTime: info.ModTime(),
+	}, nil
+}
+
+// Delete implements StorageDeleter. Directories are refused rather than
+// removed: an empty directory delete would still let a caller walk a tree one
+// level at a time, and the console offers no such action.
+func (l *Local) Delete(ctx context.Context, storagePath string) error {
+	clean, err := l.cleanStoragePath(storagePath)
+	if err != nil {
+		return err
+	}
+	if clean == "" {
+		return fmt.Errorf("local: refusing to delete the storage root")
+	}
+	root, err := l.openRoot(false)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	info, err := root.Stat(clean)
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		return fmt.Errorf("%w: %s", storagetypes.ErrDirectory, storagePath)
+	}
+	l.logger.Infof("Deleting %s", clean)
+	return root.Remove(clean)
+}
+
+// Copy implements StorageCopier. The copy lands on a temporary name and is
+// published without replacing an existing target, so a concurrent writer wins
+// instead of losing its file. overwrite replaces the target atomically.
+func (l *Local) Copy(ctx context.Context, sourcePath, targetPath string, overwrite bool) (string, error) {
+	source, err := l.cleanStoragePath(sourcePath)
+	if err != nil {
+		return "", err
+	}
+	target, err := l.cleanStoragePath(targetPath)
+	if err != nil {
+		return "", err
+	}
+	if source == "" || target == "" {
+		return "", fmt.Errorf("local: copy needs a source and a target path")
+	}
+	root, err := l.openRoot(false)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	info, err := root.Stat(source)
+	if err != nil {
+		return "", err
+	}
+	if info.IsDir() {
+		return "", fmt.Errorf("%w: %s", storagetypes.ErrDirectory, sourcePath)
+	}
+	if err := l.ensureFreeTarget(root, target, overwrite); err != nil {
+		return "", err
+	}
+	sourceFile, err := root.Open(source)
+	if err != nil {
+		return "", err
+	}
+	defer sourceFile.Close()
+	if err := root.MkdirAll(filepath.Dir(target), os.ModePerm); err != nil {
+		return "", fmt.Errorf("failed to create directory: %w", err)
+	}
+	tempFile, tempPath, err := l.createTempFile(root, filepath.Dir(target), filepath.Base(target))
+	if err != nil {
+		return "", fmt.Errorf("failed to create file: %w", err)
+	}
+	removeTemp := true
+	defer func() {
+		if removeTemp {
+			if err := root.Remove(tempPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+				l.logger.Warnf("Failed to remove temporary file %s: %v", tempPath, err)
+			}
+		}
+	}()
+	if _, err := io.Copy(tempFile, contextReader{ctx, sourceFile}); err != nil {
+		return "", errors.Join(err, tempFile.Close())
+	}
+	if err := tempFile.Chmod(0o644); err != nil {
+		return "", errors.Join(err, tempFile.Close())
+	}
+	if err := tempFile.Close(); err != nil {
+		return "", err
+	}
+	if overwrite {
+		if err := storagetypes.Publish(ctx, func() error { return root.Rename(tempPath, target) }); err != nil {
+			return "", err
+		}
+		removeTemp = false
+		return filepath.ToSlash(target), nil
+	}
+	if err := storagetypes.Publish(ctx, func() error {
+		return l.publishNoReplace(root, tempPath, target, root.Link)
+	}); err != nil {
+		return "", err
+	}
+	if err := root.Remove(tempPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	removeTemp = false
+	return filepath.ToSlash(target), nil
+}
+
+// Move implements StorageMover with a rename, so the bytes never leave the
+// filesystem.
+func (l *Local) Move(ctx context.Context, sourcePath, targetPath string, overwrite bool) (string, error) {
+	source, err := l.cleanStoragePath(sourcePath)
+	if err != nil {
+		return "", err
+	}
+	target, err := l.cleanStoragePath(targetPath)
+	if err != nil {
+		return "", err
+	}
+	if source == "" || target == "" {
+		return "", fmt.Errorf("local: move needs a source and a target path")
+	}
+	if source == target {
+		return filepath.ToSlash(target), nil
+	}
+	root, err := l.openRoot(false)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	info, err := root.Stat(source)
+	if err != nil {
+		return "", err
+	}
+	if info.IsDir() {
+		return "", fmt.Errorf("%w: %s", storagetypes.ErrDirectory, sourcePath)
+	}
+	if err := root.MkdirAll(filepath.Dir(target), os.ModePerm); err != nil {
+		return "", fmt.Errorf("failed to create directory: %w", err)
+	}
+	if overwrite {
+		if err := storagetypes.Publish(ctx, func() error { return root.Rename(source, target) }); err != nil {
+			return "", err
+		}
+		return filepath.ToSlash(target), nil
+	}
+	// os.Root.Rename replaces an existing target on Windows, so the check and
+	// the rename share the same stripe lock inside publishNoReplace.
+	stripe := publishStripe(root, target)
+	stripe.Lock()
+	defer stripe.Unlock()
+	if _, statErr := root.Lstat(target); statErr == nil {
+		return "", fmt.Errorf("%w: %s", storagetypes.ErrAlreadyExists, targetPath)
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return "", statErr
+	}
+	if err := storagetypes.Publish(ctx, func() error { return root.Rename(source, target) }); err != nil {
+		return "", err
+	}
+	return filepath.ToSlash(target), nil
+}
+
+// ensureFreeTarget rejects an occupied target unless overwrite was requested.
+func (l *Local) ensureFreeTarget(root *os.Root, target string, overwrite bool) error {
+	if overwrite {
+		return nil
+	}
+	if _, err := root.Lstat(target); err == nil {
+		return fmt.Errorf("%w: %s", storagetypes.ErrAlreadyExists, target)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // Close releases nothing: local saves open and close their files per call.

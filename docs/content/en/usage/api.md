@@ -95,17 +95,80 @@ Returns all currently loaded storage backends.
 
 ---
 
+### Storage files
+
+These routes browse and change the files a storage holds. They are the only
+destructive storage surface, and they refuse to run unless `web.api_token` is
+configured: answering `403 not_configured` rather than falling back to the
+process token keeps a stray call from being indistinguishable from an operator
+action. Every accepted call is audit-logged with the credential kind, the
+storage, the paths and the outcome.
+
+`capabilities` is derived from the live backend, not from a static list, so a
+storage that failed to initialize is absent from the listing entirely and each
+row carries only the actions it supports.
+
+| Route | Purpose |
+|---|---|
+| `GET /api/v1/storages/{id}/files?path=&limit=&offset=` | List a directory; `total` supports paging |
+| `GET /api/v1/storages/{id}/files/stat?path=` | Describe one path |
+| `DELETE /api/v1/storages/{id}/files?path=` | Remove one file |
+| `POST /api/v1/storages/{id}/files/copy` | Copy `source_path` to `target_path` |
+| `POST /api/v1/storages/{id}/files/move` | Move `source_path` to `target_path` |
+
+Copy and move take `{"source_path": "...", "target_path": "...", "overwrite": false}`.
+They never invent a name: an occupied target answers `409 target_exists` unless
+`overwrite` asks for the replacement. Errors map as `400 invalid_path`
+(directories, escaping paths), `404 file_not_found`, `409 target_exists`,
+`501 not_supported` (a backend without the operation, or a Telegram ledger row
+whose message id was never recorded) and `502 storage_operation_failed`.
+
+```json
+{
+  "storage_id": 1,
+  "storage_name": "local",
+  "path": "downloads",
+  "entries": [
+    {
+      "name": "report.pdf",
+      "path": "downloads/report.pdf",
+      "size": 4096,
+      "is_dir": false,
+      "mod_time": "2027-01-02T10:00:00Z",
+      "can_delete": true,
+      "can_copy": true,
+      "can_move": true
+    }
+  ],
+  "total": 1,
+  "limit": 100,
+  "offset": 0,
+  "capabilities": {
+    "stat": true,
+    "delete": true,
+    "copy": true,
+    "move": true,
+    "recursive_delete": false,
+    "list": true,
+    "read": true
+  }
+}
+```
+
+---
+
 ### GET /api/v1/meta — API and Capability Metadata
 
-Returns the frozen v1 capability vocabulary and the database schema version.
-The fork reports `3`: version 2 is the fork's dedup/watch schema, and upstream's
-`merge_forward` step is renumbered to 3 (upstream ships it as 2).
+Returns the frozen v1 capability vocabulary and the database schema version the
+running build expects (currently `5`: fork dedup/watch, then upstream's
+`merge_forward` renumbered, then task ownership, then the Telegram ledger and
+move intents).
 
 ```json
 {
   "api_version": "v1",
   "version": "1.0.0",
-  "schema_version": 3,
+  "schema_version": 5,
   "chat_id_format": "bot_api",
   "task_types": ["tgfiles", "tphpics", "parseditem", "directlinks", "aria2", "ytdlp", "transfer", "upload"],
   "task_statuses": ["queued", "running", "completed", "partial", "failed", "cancelled"],

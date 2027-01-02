@@ -89,10 +89,47 @@ type TelegramSavedFile struct {
 	ID          uint   `gorm:"primaryKey"`
 	StorageID   uint   `gorm:"uniqueIndex:idx_telegram_saved_files"` // StorageRecord.ID
 	StoragePath string `gorm:"uniqueIndex:idx_telegram_saved_files"`
-	CreatedAt   time.Time
+	// ChatID, MessageID and GroupID map the path to the messages that hold it.
+	// Mapped is false for rows saved before the mapping existed or when the
+	// send result carried no usable message ids: those rows stay readable but
+	// every mutating operation on them returns not_supported, because deleting
+	// the wrong message would destroy a sibling.
+	ChatID     int64 `gorm:"index"`
+	MessageID  int64
+	GroupID    uint `gorm:"index"`
+	Size       int64
+	ClientKind string `gorm:"size:16"`
+	Mapped     bool
+	CreatedAt  time.Time
 }
 
 func (TelegramSavedFile) TableName() string { return "telegram_saved_files" }
+
+// TelegramMediaGroup records one album send: the message ids Telegram assigned,
+// in delivery order. Grouping is what makes it safe to delete a single path of
+// an album — the group says which messages exist, and a path resolves to exactly
+// one of them.
+type TelegramMediaGroup struct {
+	ID         uint   `gorm:"primaryKey"`
+	StorageID  uint   `gorm:"index"`
+	ChatID     int64  `gorm:"index"`
+	MessageIDs string // JSON array, delivery order
+	CreatedAt  time.Time
+}
+
+func (TelegramMediaGroup) TableName() string { return "telegram_media_groups" }
+
+// TelegramMediaGroupItem maps one storage path to its message inside a group.
+type TelegramMediaGroupItem struct {
+	ID          uint   `gorm:"primaryKey"`
+	GroupID     uint   `gorm:"uniqueIndex:idx_telegram_media_group_item"`
+	StorageID   uint   `gorm:"index"`
+	StoragePath string `gorm:"uniqueIndex:idx_telegram_media_group_item"`
+	MessageID   int64
+	Position    int
+}
+
+func (TelegramMediaGroupItem) TableName() string { return "telegram_media_group_items" }
 
 type Dir struct {
 	gorm.Model

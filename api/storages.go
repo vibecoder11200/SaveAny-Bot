@@ -121,6 +121,7 @@ func (s *server) deleteStorage(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "storage_delete_failed", err.Error())
 		return
 	}
+	purgeStorageLedgers(r.Context(), uint(id64))
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -100,7 +100,9 @@ func TestMigrationAddsOwnerColumnWithSnapshot(t *testing.T) {
 	if err := db.WithContext(ctx).Exec("ALTER TABLE task_records DROP COLUMN owner_user_id").Error; err != nil {
 		t.Fatalf("drop owner_user_id: %v", err)
 	}
-	if err := db.WithContext(ctx).Exec("DELETE FROM schema_migrations WHERE version = 4").Error; err != nil {
+	// Every later migration is withdrawn too, so the database reports schema 3
+	// no matter how many versions this build knows.
+	if err := db.WithContext(ctx).Exec("DELETE FROM schema_migrations WHERE version >= 4").Error; err != nil {
 		t.Fatalf("rewind schema version: %v", err)
 	}
 
@@ -116,15 +118,15 @@ func TestMigrationAddsOwnerColumnWithSnapshot(t *testing.T) {
 	}
 
 	if err := migrate(ctx); err != nil {
-		t.Fatalf("migrate to v4: %v", err)
+		t.Fatalf("migrate to the current schema: %v", err)
 	}
 	var present int64
 	if err := db.WithContext(ctx).Raw("SELECT COUNT(*) FROM pragma_table_info('task_records') WHERE name = 'owner_user_id'").Scan(&present).Error; err != nil || present != 1 {
 		t.Fatalf("owner_user_id count = %d (err=%v), want 1", present, err)
 	}
 	var version int
-	if err := db.WithContext(ctx).Raw("SELECT COALESCE(MAX(version), 0) FROM schema_migrations").Scan(&version).Error; err != nil || version != 4 {
-		t.Fatalf("schema version = %d (err=%v), want 4", version, err)
+	if err := db.WithContext(ctx).Raw("SELECT COALESCE(MAX(version), 0) FROM schema_migrations").Scan(&version).Error; err != nil || version != CurrentSchemaVersion {
+		t.Fatalf("schema version = %d (err=%v), want %d", version, err, CurrentSchemaVersion)
 	}
 }
 

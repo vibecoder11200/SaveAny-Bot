@@ -11,6 +11,10 @@ import type {
   OnboardingStatus,
   SettingsMap,
   SettingsUpdateResult,
+  StorageFileOperationInput,
+  StorageFileOperationResult,
+  StorageFilesResponse,
+  StorageFileStatResponse,
   StorageInput,
   StorageRecord,
   StorageTestResult,
@@ -222,6 +226,29 @@ export const storagesApi = {
   },
   test(id: number) {
     return request<StorageTestResult>(`/storages/${id}/test`, { method: 'POST', body: {} })
+  },
+  files(id: number, params: { path?: string; limit?: number; offset?: number }) {
+    return request<StorageFilesResponse>(`/storages/${id}/files${query(params)}`)
+  },
+  statFile(id: number, path: string) {
+    return request<StorageFileStatResponse>(`/storages/${id}/files/stat${query({ path })}`)
+  },
+  deleteFile(id: number, path: string) {
+    return request<StorageFileOperationResult>(`/storages/${id}/files${query({ path })}`, {
+      method: 'DELETE',
+    })
+  },
+  copyFile(id: number, input: StorageFileOperationInput) {
+    return request<StorageFileOperationResult>(`/storages/${id}/files/copy`, {
+      method: 'POST',
+      body: input,
+    })
+  },
+  moveFile(id: number, input: StorageFileOperationInput) {
+    return request<StorageFileOperationResult>(`/storages/${id}/files/move`, {
+      method: 'POST',
+      body: input,
+    })
   },
 }
 

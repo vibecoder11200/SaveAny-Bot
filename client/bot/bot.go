@@ -15,6 +15,7 @@ import (
 
 	"github.com/krau/SaveAny-Bot/client/bot/handlers"
 	"github.com/krau/SaveAny-Bot/client/middleware"
+	"github.com/krau/SaveAny-Bot/client/registry"
 	"github.com/krau/SaveAny-Bot/common/i18n"
 	"github.com/krau/SaveAny-Bot/common/i18n/i18nk"
 	"github.com/krau/SaveAny-Bot/common/selfupdate"
@@ -218,6 +219,7 @@ func Start(ctx context.Context) error {
 	mgr.startCancel = nil
 	mgr.status = status
 	mgr.mu.Unlock()
+	registry.SetBotContext(ectx)
 
 	logger.Info("Bot initialization completed.")
 	return nil
@@ -229,6 +231,7 @@ func Stop() {
 	mgr.client = nil
 	mgr.ectx = nil
 	mgr.starting = false
+	registry.SetBotContext(nil)
 	if mgr.startCancel != nil {
 		mgr.startCancel()
 		mgr.startCancel = nil

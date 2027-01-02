@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"strings"
 	"sync"
@@ -552,6 +553,235 @@ func (a *Alist) existsPathE(ctx context.Context, storagePath string) (bool, erro
 		return false, fmt.Errorf("failed to get file info from Alist: %d, %s", fsGetResp.Code, fsGetResp.Message)
 	}
 	return true, nil
+}
+
+// postFS sends an authenticated /api/fs request and returns the API code and
+// message. An expired token is refreshed once and the request retried, the same
+// way the publish path behaves.
+func (a *Alist) postFS(ctx context.Context, endpoint string, body []byte) (int, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.baseURL+"/api/fs/"+endpoint, bytes.NewReader(body))
+	if err != nil {
+		return 0, "", fmt.Errorf("failed to create %s request: %w", endpoint, err)
+	}
+	req.Header.Set("Authorization", a.authHeader())
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return 0, "", fmt.Errorf("failed to send %s request: %w", endpoint, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		if a.loginInfo == nil {
+			return 0, "", fmt.Errorf("alist %s: %s", endpoint, resp.Status)
+		}
+		if err := a.getToken(ctx); err != nil {
+			return 0, "", fmt.Errorf("failed to refresh alist token: %w", err)
+		}
+		return a.postFSOnce(ctx, endpoint, body)
+	}
+	return a.decodeFSResponse(endpoint, resp)
+}
+
+// postFSOnce repeats a request after a token refresh without trying to refresh
+// again, so a rejected credential fails instead of looping.
+func (a *Alist) postFSOnce(ctx context.Context, endpoint string, body []byte) (int, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.baseURL+"/api/fs/"+endpoint, bytes.NewReader(body))
+	if err != nil {
+		return 0, "", fmt.Errorf("failed to create %s request: %w", endpoint, err)
+	}
+	req.Header.Set("Authorization", a.authHeader())
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return 0, "", fmt.Errorf("failed to send %s request: %w", endpoint, err)
+	}
+	defer resp.Body.Close()
+	return a.decodeFSResponse(endpoint, resp)
+}
+
+func (a *Alist) decodeFSResponse(endpoint string, resp *http.Response) (int, string, error) {
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return 0, "", fmt.Errorf("failed to read %s response: %w", endpoint, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return resp.StatusCode, "", fmt.Errorf("alist %s: %s", endpoint, resp.Status)
+	}
+	var simple fsSimpleResponse
+	if err := json.Unmarshal(data, &simple); err != nil {
+		return 0, "", fmt.Errorf("failed to unmarshal %s response: %w", endpoint, err)
+	}
+	return simple.Code, simple.Message, nil
+}
+
+// fsError maps an Alist API code to the storage contract: a missing source
+// becomes os.ErrNotExist so callers can answer 404, everything else is a
+// backend failure.
+func (a *Alist) fsError(operation string, code int, message string) error {
+	lower := strings.ToLower(message)
+	if code == http.StatusNotFound || strings.Contains(lower, "not found") ||
+		strings.Contains(lower, "not exist") || strings.Contains(lower, "不存在") {
+		return fmt.Errorf("alist %s: %w: %s", operation, os.ErrNotExist, message)
+	}
+	return fmt.Errorf("alist %s failed: %d, %s", operation, code, message)
+}
+
+// Stat implements StorageStatter.
+func (a *Alist) Stat(ctx context.Context, storagePath string) (storagetypes.FileInfo, error) {
+	fullPath, err := a.JoinStoragePath(storagePath)
+	if err != nil {
+		return storagetypes.FileInfo{}, err
+	}
+	bodyBytes, err := json.Marshal(map[string]any{"path": fullPath, "password": ""})
+	if err != nil {
+		return storagetypes.FileInfo{}, fmt.Errorf("failed to marshal request body: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.baseURL+"/api/fs/get", bytes.NewReader(bodyBytes))
+	if err != nil {
+		return storagetypes.FileInfo{}, fmt.Errorf("failed to create request: %w", err)
+	}
+	req.Header.Set("Authorization", a.authHeader())
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return storagetypes.FileInfo{}, fmt.Errorf("failed to send request: %w", err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return storagetypes.FileInfo{}, fmt.Errorf("failed to read response body: %w", err)
+	}
+	var getResp fsGetResponse
+	if err := json.Unmarshal(data, &getResp); err != nil {
+		return storagetypes.FileInfo{}, fmt.Errorf("failed to unmarshal fs get response: %w", err)
+	}
+	if resp.StatusCode == http.StatusNotFound || getResp.Code == http.StatusNotFound {
+		return storagetypes.FileInfo{}, os.ErrNotExist
+	}
+	if getResp.Code != http.StatusOK {
+		return storagetypes.FileInfo{}, a.fsError("stat", getResp.Code, getResp.Message)
+	}
+	var modTime time.Time
+	if getResp.Data.Modified != "" {
+		if parsed, err := time.Parse(time.RFC3339, getResp.Data.Modified); err == nil {
+			modTime = parsed
+		}
+	}
+	name := getResp.Data.Name
+	if name == "" {
+		name = path.Base(storagePath)
+	}
+	return storagetypes.FileInfo{
+		Name:    name,
+		Path:    storagetypes.RelativeToBase(a.config.BasePath, fullPath),
+		Size:    getResp.Data.Size,
+		IsDir:   getResp.Data.IsDir,
+		ModTime: modTime,
+	}, nil
+}
+
+// Delete implements StorageDeleter. Alist removes by listing names inside a
+// directory, so the entry is stat'ed first and a directory is refused.
+func (a *Alist) Delete(ctx context.Context, storagePath string) error {
+	info, err := a.Stat(ctx, storagePath)
+	if err != nil {
+		return err
+	}
+	if info.IsDir {
+		return fmt.Errorf("%w: %s", storagetypes.ErrDirectory, storagePath)
+	}
+	fullPath, err := a.JoinStoragePath(storagePath)
+	if err != nil {
+		return err
+	}
+	payload := fsRemoveRequest{Dir: path.Dir(fullPath), Names: []string{path.Base(fullPath)}}
+	bodyBytes, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("failed to marshal remove request: %w", err)
+	}
+	code, message, err := a.postFS(ctx, "remove", bodyBytes)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK {
+		return a.fsError("delete", code, message)
+	}
+	return nil
+}
+
+// Copy implements StorageCopier.
+func (a *Alist) Copy(ctx context.Context, sourcePath, targetPath string, overwrite bool) (string, error) {
+	return a.copyOrMove(ctx, "copy", sourcePath, targetPath, overwrite)
+}
+
+// Move implements StorageMover.
+func (a *Alist) Move(ctx context.Context, sourcePath, targetPath string, overwrite bool) (string, error) {
+	return a.copyOrMove(ctx, "move", sourcePath, targetPath, overwrite)
+}
+
+// copyOrMove runs Alist's directory-pair copy or move. Alist addresses objects
+// by name inside a directory and has no conditional create, so the target is
+// probed first, replaced only when overwrite was requested, and renamed when the
+// requested name differs from the source name.
+func (a *Alist) copyOrMove(ctx context.Context, endpoint, sourcePath, targetPath string, overwrite bool) (string, error) {
+	source, err := a.JoinStoragePath(sourcePath)
+	if err != nil {
+		return "", err
+	}
+	target, err := a.JoinStoragePath(targetPath)
+	if err != nil {
+		return "", err
+	}
+	if source == target {
+		return storagetypes.RelativeToBase(a.config.BasePath, target), nil
+	}
+	info, err := a.Stat(ctx, sourcePath)
+	if err != nil {
+		return "", err
+	}
+	if info.IsDir {
+		return "", fmt.Errorf("%w: %s", storagetypes.ErrDirectory, sourcePath)
+	}
+	targetExists, err := a.Exists(ctx, targetPath)
+	if err != nil {
+		return "", err
+	}
+	if targetExists {
+		if !overwrite {
+			return "", fmt.Errorf("%w: %s", storagetypes.ErrAlreadyExists, targetPath)
+		}
+		if err := a.Delete(ctx, targetPath); err != nil {
+			return "", fmt.Errorf("failed to replace %s: %w", targetPath, err)
+		}
+	}
+	targetDir := path.Dir(target)
+	if err := a.mkdirAll(ctx, targetDir); err != nil {
+		return "", err
+	}
+	payload := fsCopyMoveRequest{
+		SrcDir: path.Dir(source),
+		DstDir: targetDir,
+		Names:  []string{path.Base(source)},
+	}
+	bodyBytes, err := json.Marshal(payload)
+	if err != nil {
+		return "", fmt.Errorf("failed to marshal %s request: %w", endpoint, err)
+	}
+	code, message, err := a.postFS(ctx, endpoint, bodyBytes)
+	if err != nil {
+		return "", err
+	}
+	if code != http.StatusOK {
+		return "", a.fsError(endpoint, code, message)
+	}
+	staged := path.Join(targetDir, path.Base(source))
+	if path.Base(staged) != path.Base(target) {
+		if err := a.renamePath(ctx, staged, target); err != nil {
+			return "", fmt.Errorf("alist %s: object reached %s but renaming to %s failed: %w",
+				endpoint, storagetypes.RelativeToBase(a.config.BasePath, staged), targetPath, err)
+		}
+	}
+	return storagetypes.RelativeToBase(a.config.BasePath, target), nil
 }
 
 // Impl StorageCannotStream interface

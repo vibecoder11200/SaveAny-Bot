@@ -2,11 +2,16 @@ package database
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path"
+	"strings"
 	"time"
 
 	"github.com/charmbracelet/log"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -112,4 +117,161 @@ func PurgeTelegramSavedByStorage(ctx context.Context, storageID uint) (int64, er
 		return 0, res.Error
 	}
 	return res.RowsAffected, nil
+}
+
+// SaveTelegramSent upserts the mapping of one delivered path. A re-save of the
+// same path rewrites the row instead of colliding with the claim it already
+// holds, which is what keeps copy and move honest.
+func SaveTelegramSent(
+	ctx context.Context,
+	storageID uint,
+	storagePath string,
+	chatID, messageID int64,
+	groupID uint,
+	size int64,
+	clientKind string,
+) error {
+	if db == nil || storagePath == "" {
+		return nil
+	}
+	if storageID == 0 {
+		return fmt.Errorf("cannot record a telegram message mapping without a storage id")
+	}
+	row := TelegramSavedFile{
+		StorageID:   storageID,
+		StoragePath: storagePath,
+		ChatID:      chatID,
+		MessageID:   messageID,
+		GroupID:     groupID,
+		Size:        size,
+		ClientKind:  clientKind,
+		Mapped:      messageID != 0,
+		CreatedAt:   time.Now().UTC(),
+	}
+	if err := db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "storage_id"}, {Name: "storage_path"}},
+		DoUpdates: clause.AssignmentColumns([]string{
+			"chat_id", "message_id", "group_id", "size", "client_kind", "mapped", "created_at",
+		}),
+	}).Create(&row).Error; err != nil {
+		return fmt.Errorf("failed to record telegram message mapping for %s: %w", storagePath, err)
+	}
+	return nil
+}
+
+// GetTelegramSaved returns the ledger row for one path, or os.ErrNotExist.
+func GetTelegramSaved(ctx context.Context, storageID uint, storagePath string) (*TelegramSavedFile, error) {
+	if db == nil {
+		return nil, os.ErrNotExist
+	}
+	var row TelegramSavedFile
+	err := db.WithContext(ctx).
+		Where("storage_id = ? AND storage_path = ?", storageID, storagePath).
+		First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, os.ErrNotExist
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to read telegram saved file %s: %w", storagePath, err)
+	}
+	return &row, nil
+}
+
+// ListTelegramSaved pages the ledger rows under a directory prefix. The prefix
+// match uses substr rather than LIKE so a wildcard in a filename cannot widen
+// the query.
+func ListTelegramSaved(ctx context.Context, storageID uint, dirPath string, limit, offset int) ([]TelegramSavedFile, int64, error) {
+	if db == nil {
+		return nil, 0, nil
+	}
+	dirPath = strings.Trim(path.Clean(dirPath), "/")
+	if dirPath == "." {
+		dirPath = ""
+	}
+	prefix := ""
+	if dirPath != "" {
+		prefix = dirPath + "/"
+	}
+	query := db.WithContext(ctx).Model(&TelegramSavedFile{}).Where("storage_id = ?", storageID)
+	if prefix != "" {
+		query = query.Where("substr(storage_path, 1, ?) = ?", len(prefix), prefix)
+	}
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, fmt.Errorf("failed to count telegram saved files: %w", err)
+	}
+	if limit <= 0 {
+		limit = 200
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	var rows []TelegramSavedFile
+	if err := query.Order("storage_path ASC").Limit(limit).Offset(offset).Find(&rows).Error; err != nil {
+		return nil, 0, fmt.Errorf("failed to list telegram saved files: %w", err)
+	}
+	return rows, total, nil
+}
+
+// DeleteTelegramSavedPath removes one ledger row and the group item that pointed
+// at the same path. Only that path is touched: an album sibling keeps its row,
+// so deleting one item can never hide the others.
+func DeleteTelegramSavedPath(ctx context.Context, storageID uint, storagePath string) error {
+	if db == nil {
+		return nil
+	}
+	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("storage_id = ? AND storage_path = ?", storageID, storagePath).
+			Delete(&TelegramSavedFile{}).Error; err != nil {
+			return fmt.Errorf("failed to delete telegram saved file %s: %w", storagePath, err)
+		}
+		if err := tx.Where("storage_id = ? AND storage_path = ?", storageID, storagePath).
+			Delete(&TelegramMediaGroupItem{}).Error; err != nil {
+			return fmt.Errorf("failed to delete telegram group item %s: %w", storagePath, err)
+		}
+		return nil
+	})
+}
+
+// CreateTelegramMediaGroup stores one album send: the message ids in delivery
+// order and, when they are known, the path each one holds.
+func CreateTelegramMediaGroup(ctx context.Context, storageID uint, chatID int64, messageIDs []int64, paths []string) (uint, error) {
+	if db == nil || len(messageIDs) == 0 {
+		return 0, nil
+	}
+	encoded, err := json.Marshal(messageIDs)
+	if err != nil {
+		return 0, fmt.Errorf("failed to encode media group message ids: %w", err)
+	}
+	group := TelegramMediaGroup{
+		StorageID:  storageID,
+		ChatID:     chatID,
+		MessageIDs: string(encoded),
+		CreatedAt:  time.Now().UTC(),
+	}
+	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&group).Error; err != nil {
+			return err
+		}
+		for position, messageID := range messageIDs {
+			if position >= len(paths) || paths[position] == "" {
+				continue
+			}
+			item := TelegramMediaGroupItem{
+				GroupID:     group.ID,
+				StorageID:   storageID,
+				StoragePath: paths[position],
+				MessageID:   messageID,
+				Position:    position,
+			}
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&item).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("failed to record telegram media group: %w", err)
+	}
+	return group.ID, nil
 }

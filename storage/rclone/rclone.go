@@ -17,6 +17,7 @@ import (
 
 	"github.com/charmbracelet/log"
 	config "github.com/krau/SaveAny-Bot/config/storage"
+	"github.com/krau/SaveAny-Bot/database"
 	"github.com/krau/SaveAny-Bot/pkg/enums/ctxkey"
 	storenum "github.com/krau/SaveAny-Bot/pkg/enums/storage"
 	"github.com/krau/SaveAny-Bot/pkg/storagetypes"
@@ -362,6 +363,211 @@ func (r *Rclone) OpenFile(ctx context.Context, filePath string) (io.ReadCloser, 
 
 	r.logger.Debugf("Opened file %s (size: %d bytes)", filePath, size)
 	return reader, size, nil
+}
+
+// statRemote reads one path with "lsjson --stat" and returns the entry.
+func (r *Rclone) statRemote(ctx context.Context, remotePath string) (lsjsonItem, error) {
+	args := r.buildBaseArgs()
+	args = append(args, "lsjson", "--stat", remotePath)
+	cmd := exec.CommandContext(ctx, "rclone", args...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && (exitErr.ExitCode() == 3 || exitErr.ExitCode() == 4) {
+			return lsjsonItem{}, os.ErrNotExist
+		}
+		return lsjsonItem{}, fmt.Errorf("rclone lsjson --stat %s: %w: %s", remotePath, err, strings.TrimSpace(stderr.String()))
+	}
+	var item lsjsonItem
+	if err := json.Unmarshal(stdout.Bytes(), &item); err != nil {
+		return lsjsonItem{}, fmt.Errorf("decode rclone lsjson --stat %s: %w", remotePath, err)
+	}
+	return item, nil
+}
+
+// Stat implements StorageStatter.
+func (r *Rclone) Stat(ctx context.Context, storagePath string) (storagetypes.FileInfo, error) {
+	relative, err := storagetypes.SecureJoin("", storagePath)
+	if err != nil {
+		return storagetypes.FileInfo{}, err
+	}
+	remotePath, err := r.getRemotePath(relative)
+	if err != nil {
+		return storagetypes.FileInfo{}, err
+	}
+	item, err := r.statRemote(ctx, remotePath)
+	if err != nil {
+		return storagetypes.FileInfo{}, err
+	}
+	var modTime time.Time
+	if item.ModTime != "" {
+		if parsed, err := time.Parse(time.RFC3339Nano, item.ModTime); err == nil {
+			modTime = parsed
+		}
+	}
+	name := item.Name
+	if name == "" {
+		name = path.Base(relative)
+	}
+	return storagetypes.FileInfo{
+		Name:    name,
+		Path:    relative,
+		Size:    item.Size,
+		IsDir:   item.IsDir,
+		ModTime: modTime,
+	}, nil
+}
+
+// Delete implements StorageDeleter. rclone's deletefile refuses a directory, and
+// the stat first turns a missing path into os.ErrNotExist.
+func (r *Rclone) Delete(ctx context.Context, storagePath string) error {
+	info, err := r.Stat(ctx, storagePath)
+	if err != nil {
+		return err
+	}
+	if info.IsDir {
+		return fmt.Errorf("%w: %s", storagetypes.ErrDirectory, storagePath)
+	}
+	remotePath, err := r.getRemotePath(storagePath)
+	if err != nil {
+		return err
+	}
+	args := r.buildBaseArgs()
+	args = append(args, "deletefile", remotePath)
+	cmd := exec.CommandContext(ctx, "rclone", args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("rclone deletefile %s: %w: %s", storagePath, err, strings.TrimSpace(stderr.String()))
+	}
+	return nil
+}
+
+// Copy implements StorageCopier with rclone's server-side copy.
+func (r *Rclone) Copy(ctx context.Context, sourcePath, targetPath string, overwrite bool) (string, error) {
+	return r.copyOrMove(ctx, "copyto", sourcePath, targetPath, overwrite)
+}
+
+// Move implements StorageMover. A cross-remote moveto streams through this
+// process and is not atomic, so the intent row makes it resumable.
+func (r *Rclone) Move(ctx context.Context, sourcePath, targetPath string, overwrite bool) (string, error) {
+	return r.copyOrMove(ctx, "moveto", sourcePath, targetPath, overwrite)
+}
+
+func (r *Rclone) copyOrMove(ctx context.Context, command, sourcePath, targetPath string, overwrite bool) (string, error) {
+	source, err := storagetypes.SecureJoin("", sourcePath)
+	if err != nil {
+		return "", err
+	}
+	target, err := storagetypes.SecureJoin("", targetPath)
+	if err != nil {
+		return "", err
+	}
+	if source == "" || target == "" {
+		return "", fmt.Errorf("rclone: %s needs a source and a target path", command)
+	}
+	if source == target {
+		return target, nil
+	}
+	sourceInfo, err := r.Stat(ctx, source)
+	if err != nil {
+		return "", err
+	}
+	if sourceInfo.IsDir {
+		return "", fmt.Errorf("%w: %s", storagetypes.ErrDirectory, sourcePath)
+	}
+	targetExists, err := r.Exists(ctx, target)
+	if err != nil {
+		return "", err
+	}
+	if targetExists && !overwrite {
+		return "", fmt.Errorf("%w: %s", storagetypes.ErrAlreadyExists, targetPath)
+	}
+	sourceRemote, err := r.getRemotePath(source)
+	if err != nil {
+		return "", err
+	}
+	targetRemote, err := r.getRemotePath(target)
+	if err != nil {
+		return "", err
+	}
+	if command == "moveto" {
+		storageID := r.config.GetID()
+		if storageID == 0 {
+			return "", storagetypes.ErrStorageIDUnbound
+		}
+		// The intent covers the copy half: a failed moveto leaves both paths in
+		// place, and ResumeMoves decides which side holds the data.
+		if err := database.RecordFileMoveIntent(ctx, storageID, source, target, overwrite); err != nil {
+			return "", err
+		}
+	}
+	args := r.buildBaseArgs()
+	args = append(args, command, sourceRemote, targetRemote)
+	cmd := exec.CommandContext(ctx, "rclone", args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		if command == "moveto" {
+			if clearErr := database.ClearFileMoveIntent(ctx, r.config.GetID(), source); clearErr != nil {
+				r.logger.Warnf("Failed to clear move intent for %s: %v", source, clearErr)
+			}
+		}
+		return "", fmt.Errorf("rclone %s %s -> %s: %w: %s", command, sourcePath, targetPath, err, strings.TrimSpace(stderr.String()))
+	}
+	if command == "moveto" {
+		if err := database.ClearFileMoveIntent(ctx, r.config.GetID(), source); err != nil {
+			r.logger.Warnf("Failed to clear move intent for %s: %v", source, err)
+		}
+	}
+	return target, nil
+}
+
+// ResumeMoves finishes moves interrupted between their copy and delete. rclone
+// reports the same source and target sizes for a completed copy, which is the
+// same heuristic the S3 backend uses.
+func (r *Rclone) ResumeMoves(ctx context.Context) error {
+	storageID := r.config.GetID()
+	if storageID == 0 {
+		return nil
+	}
+	intents, err := database.ListFileMoveIntents(ctx, storageID)
+	if err != nil {
+		return err
+	}
+	for _, intent := range intents {
+		r.resumeMove(ctx, intent)
+	}
+	return nil
+}
+
+func (r *Rclone) resumeMove(ctx context.Context, intent database.FileMoveIntent) {
+	sourceInfo, sourceErr := r.Stat(ctx, intent.SourcePath)
+	targetInfo, targetErr := r.Stat(ctx, intent.TargetPath)
+	switch {
+	case errors.Is(sourceErr, os.ErrNotExist) && errors.Is(targetErr, os.ErrNotExist):
+	case errors.Is(sourceErr, os.ErrNotExist):
+		r.logger.Infof("Move %s -> %s had already completed", intent.SourcePath, intent.TargetPath)
+	case sourceErr != nil:
+		r.logger.Warnf("Cannot resume move %s: %v", intent.SourcePath, sourceErr)
+		return
+	case errors.Is(targetErr, os.ErrNotExist):
+		if _, err := r.Move(ctx, intent.SourcePath, intent.TargetPath, intent.Overwrite); err != nil {
+			r.logger.Warnf("Failed to resume move %s -> %s: %v", intent.SourcePath, intent.TargetPath, err)
+			return
+		}
+		return
+	case targetErr != nil:
+		r.logger.Warnf("Cannot resume move %s: %v", intent.SourcePath, targetErr)
+		return
+	case targetInfo.Size != sourceInfo.Size:
+		r.logger.Warnf("Leaving move %s unfinished: %s holds a different object", intent.SourcePath, intent.TargetPath)
+	}
+	if err := database.ClearFileMoveIntent(ctx, intent.StorageID, intent.SourcePath); err != nil {
+		r.logger.Warnf("Failed to clear move intent for %s: %v", intent.SourcePath, err)
+	}
 }
 
 // getFileSize reads one path with "lsjson --stat". A missing file reports

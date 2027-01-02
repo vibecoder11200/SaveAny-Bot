@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"fmt"
 	"sync"
 
 	"github.com/charmbracelet/log"
@@ -175,6 +176,44 @@ func PurgeDedupByStorage(ctx context.Context, userID uint, storageID uint) (int6
 	if res.Error != nil {
 		log.FromContext(ctx).Warnf("Failed to purge dedup rows for storage %d: %v", storageID, res.Error)
 		return 0, res.Error
+	}
+	return res.RowsAffected, nil
+}
+
+// DeleteDedupByPath removes the dedup rows that point at one storage path and
+// returns the users they belonged to. Deleting a file must not leave a dedup
+// entry behind: the next save of that content would skip it despite the file
+// being gone.
+func DeleteDedupByPath(ctx context.Context, storageID uint, storagePath string) ([]uint, error) {
+	if db == nil || storagePath == "" {
+		return nil, nil
+	}
+	var users []uint
+	if err := db.WithContext(ctx).Model(&SavedFileDedup{}).
+		Where("storage_id = ? AND storage_path = ?", storageID, storagePath).
+		Distinct().Pluck("user_id", &users).Error; err != nil {
+		return nil, fmt.Errorf("failed to read dedup owners for %s: %w", storagePath, err)
+	}
+	if err := db.WithContext(ctx).
+		Where("storage_id = ? AND storage_path = ?", storageID, storagePath).
+		Delete(&SavedFileDedup{}).Error; err != nil {
+		return nil, fmt.Errorf("failed to delete dedup rows for %s: %w", storagePath, err)
+	}
+	return users, nil
+}
+
+// RewriteDedupPath moves the dedup rows of one storage path onto another, which
+// is what a copy or a move has to do: the bytes now live under the new path, so
+// a dedup hit must point there.
+func RewriteDedupPath(ctx context.Context, storageID uint, fromPath, toPath string) (int64, error) {
+	if db == nil || fromPath == "" || toPath == "" {
+		return 0, nil
+	}
+	res := db.WithContext(ctx).Model(&SavedFileDedup{}).
+		Where("storage_id = ? AND storage_path = ?", storageID, fromPath).
+		Update("storage_path", toPath)
+	if res.Error != nil {
+		return 0, fmt.Errorf("failed to rewrite dedup rows %s -> %s: %w", fromPath, toPath, res.Error)
 	}
 	return res.RowsAffected, nil
 }

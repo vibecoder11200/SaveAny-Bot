@@ -387,7 +387,15 @@ func (t *Telegram) saveWithContext(ctx context.Context, tctx *ext.Context, r io.
 						for _, part := range parts {
 							log.FromContext(ctx).Infof("Prepared lossless video part %s (%d bytes)", part.Name, part.Size)
 						}
-						return t.uploadLosslessVideoParts(ctx, tctx, storagePath, parts, captionOverride, progress)
+						err := t.uploadLosslessVideoParts(ctx, tctx, storagePath, parts, captionOverride, progress)
+						if err == nil {
+							// Several messages hold the parts, so the path has no
+							// single message id: record it unmapped and keep every
+							// mutating operation away from it.
+							_, chatID := t.target(tctx, storagePath)
+							t.recordDelivered(ctx, tctx, chatID, []string{storagePath}, nil, size)
+						}
+						return err
 					}
 					if _, seekErr := rs.Seek(0, io.SeekStart); seekErr != nil {
 						return fmt.Errorf("failed to seek large video before ZIP fallback: %w", seekErr)
@@ -395,7 +403,14 @@ func (t *Telegram) saveWithContext(ctx context.Context, tctx *ext.Context, r io.
 				}
 			}
 		}
-		return t.splitUpload(ctx, tctx, r, filename, upler, peer, size, splitSize, progress)
+		err := t.splitUpload(ctx, tctx, r, filename, upler, peer, size, splitSize, progress)
+		if err == nil {
+			// A split upload is several messages for one logical path, so it is
+			// recorded unmapped: deleting one part would leave the rest behind.
+			_, chatID := t.target(tctx, storagePath)
+			t.recordDelivered(ctx, tctx, chatID, []string{storagePath}, nil, size)
+		}
+		return err
 	}
 
 	if err := t.limiter.Wait(ctx); err != nil {
@@ -405,11 +420,16 @@ func (t *Telegram) saveWithContext(ctx context.Context, tctx *ext.Context, r io.
 	if err != nil {
 		return err
 	}
-	_, err = t.sendBuilder(tctx.Sender.
+	updates, err := t.sendBuilder(tctx.Sender.
 		WithUploader(prepared.uploader).
 		To(prepared.peer)).
 		Media(ctx, prepared.media)
-	return err
+	if err != nil {
+		return err
+	}
+	_, chatID := t.target(tctx, storagePath)
+	t.recordDelivered(ctx, tctx, chatID, []string{storagePath}, storagetypes.DeliveredMessageIDs(updates), size)
+	return nil
 }
 
 // sendBuilder narrows a located request builder to the sender every send in
@@ -965,16 +985,25 @@ func (t *Telegram) saveMediaGroup(
 
 		builder := t.sendBuilder(tctx.Sender.WithUploader(prepared[0].uploader).To(prepared[0].peer))
 		if len(prepared) == 1 {
-			_, err := builder.Media(ctx, prepared[0].media)
-			return err
+			updates, err := builder.Media(ctx, prepared[0].media)
+			if err != nil {
+				return err
+			}
+			_, chatID := t.target(tctx, resolved[0])
+			t.recordDelivered(ctx, tctx, chatID, resolved[:1], storagetypes.DeliveredMessageIDs(updates), group[0].item.Size)
+			savedPaths = append([]string(nil), resolved...)
+			return nil
 		}
 		media := make([]message.MultiMediaOption, len(prepared))
 		for i := range prepared {
 			media[i] = prepared[i].media
 		}
-		if _, err := builder.Album(ctx, media[0], media[1:]...); err != nil {
+		updates, err := builder.Album(ctx, media[0], media[1:]...)
+		if err != nil {
 			return fmt.Errorf("failed to send media album: %w", err)
 		}
+		_, chatID := t.target(tctx, resolved[0])
+		t.recordDelivered(ctx, tctx, chatID, resolved, storagetypes.DeliveredMessageIDs(updates), 0)
 		savedPaths = append([]string(nil), resolved...)
 		return nil
 	}, retry.Context(ctx), retry.RetryTimes(uint(config.C().Retry)))
@@ -1109,7 +1138,7 @@ func (t *Telegram) SendExistingMedia(ctx context.Context, sendCtx *ext.Context, 
 	if caption != "" {
 		captionOpts = append(captionOpts, styling.Plain(caption))
 	}
-	_, err := t.sendBuilder(sendCtx.Sender.To(peer)).Media(ctx, message.Media(media, captionOpts...))
+	updates, err := t.sendBuilder(sendCtx.Sender.To(peer)).Media(ctx, message.Media(media, captionOpts...))
 	if err != nil {
 		return err
 	}
@@ -1118,6 +1147,7 @@ func (t *Telegram) SendExistingMedia(ctx context.Context, sendCtx *ext.Context, 
 	if err := t.recordSaved(ctx, storagePath); err != nil {
 		log.FromContext(ctx).Warnf("Failed to record resent path %s: %v", storagePath, err)
 	}
+	t.recordDelivered(ctx, sendCtx, t.config.ChatID, []string{storagePath}, storagetypes.DeliveredMessageIDs(updates), 0)
 	return nil
 }
 

@@ -109,3 +109,12 @@ type fsSimpleResponse struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
 }
+
+// fsCopyMoveRequest is the body of /api/fs/copy and /api/fs/move: the source
+// and destination directories plus the names inside the source directory.
+type fsCopyMoveRequest struct {
+	SrcDir    string   `json:"src_dir"`
+	DstDir    string   `json:"dst_dir"`
+	Names     []string `json:"names"`
+	Overwrite bool     `json:"overwrite,omitempty"`
+}

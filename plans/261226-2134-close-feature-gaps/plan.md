@@ -51,7 +51,7 @@ Red-team decisions locked: explicit `web.owner_chat_id`; `owner_user_id` (not `u
 | 2 | [Command Correctness](./phase-02-command-correctness.md) | Done |
 | 3 | [Storage Reliability](./phase-03-storage-reliability.md) | Done |
 | 4 | [Task Ownership](./phase-04-task-ownership.md) | Done |
-| 5 | [Storage Capabilities](./phase-05-storage-capabilities.md) | Pending |
+| 5 | [Storage Capabilities](./phase-05-storage-capabilities.md) | Done |
 | 6 | [Docs & Help](./phase-06-docs-and-help.md) | Pending |
 | 7 | [Release & Rollout](./phase-07-release-and-rollout.md) | Pending |
 

@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -27,14 +29,24 @@ func (b *fakeBucket) handler() http.Handler {
 		switch r.Method {
 		case http.MethodHead:
 			b.mu.Lock()
-			_, ok := b.objects[key]
+			content, ok := b.objects[key]
 			b.mu.Unlock()
 			if !ok {
 				w.WriteHeader(http.StatusNotFound)
 				return
 			}
+			w.Header().Set("Content-Length", strconv.Itoa(len(content)))
 			w.WriteHeader(http.StatusOK)
+		case http.MethodDelete:
+			b.mu.Lock()
+			delete(b.objects, key)
+			b.mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
 		case http.MethodPut:
+			if source := r.Header.Get("x-amz-copy-source"); source != "" {
+				b.copyObject(w, r, key, source)
+				return
+			}
 			b.mu.Lock()
 			defer b.mu.Unlock()
 			if _, exists := b.objects[key]; exists && r.Header.Get("If-None-Match") == "*" {
@@ -53,6 +65,30 @@ func (b *fakeBucket) handler() http.Handler {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
 	})
+}
+
+// copyObject answers a server-side copy, honouring the conditional header the
+// same way S3 does.
+func (b *fakeBucket) copyObject(w http.ResponseWriter, r *http.Request, key, source string) {
+	sourceKey, err := url.PathUnescape(strings.TrimPrefix(source, "/bucket/"))
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	content, ok := b.objects[sourceKey]
+	if !ok {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	if _, exists := b.objects[key]; exists && r.Header.Get("x-amz-copy-source-if-none-match") == "*" {
+		w.WriteHeader(http.StatusPreconditionFailed)
+		return
+	}
+	b.objects[key] = content
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte("<CopyObjectResult></CopyObjectResult>"))
 }
 
 func newFakeS3(t *testing.T) (*S3, *fakeBucket) {

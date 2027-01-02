@@ -122,6 +122,128 @@ type StorageReadable interface {
 	OpenFile(ctx context.Context, filePath string) (io.ReadCloser, int64, error)
 }
 
+// StorageStatter reports one path without listing its parent directory. The
+// result decides per-file action availability: a directory has no delete, and a
+// path the backend cannot resolve has none either.
+type StorageStatter interface {
+	Storage
+	Stat(ctx context.Context, storagePath string) (storagetypes.FileInfo, error)
+}
+
+// StorageDeleter removes exactly one file. A directory path must be rejected
+// with ErrDirectory: deletion is never recursive unless the backend also
+// implements StorageRecursiveDeleter, so a caller can never destroy a tree by
+// naming its parent.
+type StorageDeleter interface {
+	Storage
+	Delete(ctx context.Context, storagePath string) error
+}
+
+// StorageRecursiveDeleter opts a backend into directory deletion. No backend
+// implements it in this release; the capability is reported as false so the
+// console cannot offer a tree delete.
+type StorageRecursiveDeleter interface {
+	Storage
+	DeleteDir(ctx context.Context, storagePath string) error
+}
+
+// StorageCopier copies one object and returns the path it wrote. A target that
+// already exists is reported as ErrTargetExists unless overwrite is true; a
+// backend never invents a new name on its own.
+type StorageCopier interface {
+	Storage
+	Copy(ctx context.Context, sourcePath, targetPath string, overwrite bool) (string, error)
+}
+
+// StorageMover moves one object and returns the path it wrote, under the same
+// conflict rule as StorageCopier. A backend whose move is not atomic records an
+// intent so an interrupted move can be finished or retried.
+type StorageMover interface {
+	Storage
+	Move(ctx context.Context, sourcePath, targetPath string, overwrite bool) (string, error)
+}
+
+// StorageMoveResumer finishes moves that were interrupted between their copy
+// and their delete. Reload calls it for every storage that implements it, so a
+// crash mid-move converges instead of leaving the object twice.
+type StorageMoveResumer interface {
+	Storage
+	ResumeMoves(ctx context.Context) error
+}
+
+// Stat reports one path, or ErrNotSupported when the backend cannot.
+func Stat(ctx context.Context, st Storage, storagePath string) (storagetypes.FileInfo, error) {
+	statter, ok := st.(StorageStatter)
+	if !ok {
+		return storagetypes.FileInfo{}, fmt.Errorf("%w: stat", ErrNotSupported)
+	}
+	return statter.Stat(ctx, storagePath)
+}
+
+// Delete removes one file, or reports ErrNotSupported when the backend cannot.
+func Delete(ctx context.Context, st Storage, storagePath string) error {
+	deleter, ok := st.(StorageDeleter)
+	if !ok {
+		return fmt.Errorf("%w: delete", ErrNotSupported)
+	}
+	return deleter.Delete(ctx, storagePath)
+}
+
+// Copy copies one object, or reports ErrNotSupported when the backend cannot.
+func Copy(ctx context.Context, st Storage, sourcePath, targetPath string, overwrite bool) (string, error) {
+	copier, ok := st.(StorageCopier)
+	if !ok {
+		return "", fmt.Errorf("%w: copy", ErrNotSupported)
+	}
+	return copier.Copy(ctx, sourcePath, targetPath, overwrite)
+}
+
+// Move moves one object, or reports ErrNotSupported when the backend cannot.
+func Move(ctx context.Context, st Storage, sourcePath, targetPath string, overwrite bool) (string, error) {
+	mover, ok := st.(StorageMover)
+	if !ok {
+		return "", fmt.Errorf("%w: move", ErrNotSupported)
+	}
+	return mover.Move(ctx, sourcePath, targetPath, overwrite)
+}
+
+// CapabilitySet reports what a live storage instance can do. It is derived by
+// type assertion, so a capability and its implementation cannot drift apart:
+// adding an interface method makes the backend satisfy it or not, with nothing
+// to keep in sync by hand.
+type CapabilitySet struct {
+	Stat            bool `json:"stat"`
+	Delete          bool `json:"delete"`
+	Copy            bool `json:"copy"`
+	Move            bool `json:"move"`
+	RecursiveDelete bool `json:"recursive_delete"`
+	List            bool `json:"list"`
+	Read            bool `json:"read"`
+}
+
+// CapabilitiesOf derives the capability set from an initialized storage.
+func CapabilitiesOf(st Storage) CapabilitySet {
+	if st == nil {
+		return CapabilitySet{}
+	}
+	_, stat := st.(StorageStatter)
+	_, del := st.(StorageDeleter)
+	_, recursive := st.(StorageRecursiveDeleter)
+	_, copyable := st.(StorageCopier)
+	_, movable := st.(StorageMover)
+	_, listable := st.(StorageListable)
+	_, readable := st.(StorageReadable)
+	return CapabilitySet{
+		Stat:            stat,
+		Delete:          del,
+		Copy:            copyable,
+		Move:            movable,
+		RecursiveDelete: recursive,
+		List:            listable,
+		Read:            readable,
+	}
+}
+
 var _ StorageProgressSaver = (*telegram.Telegram)(nil)
 var _ StorageBatchProgressSaver = (*telegram.Telegram)(nil)
 var _ StorageTester = (*telegram.Telegram)(nil)
@@ -156,6 +278,38 @@ var _ StorageListable = (*rclone.Rclone)(nil)
 var _ StorageReadable = (*rclone.Rclone)(nil)
 var _ StorageListable = (*webdav.Webdav)(nil)
 var _ StorageReadable = (*webdav.Webdav)(nil)
+var _ StorageListable = (*telegram.Telegram)(nil)
+
+// Every file-capable backend implements the whole operation set; Telegram
+// answers from its ledger and reports not_supported for rows without a message
+// mapping.
+var _ StorageStatter = (*local.Local)(nil)
+var _ StorageDeleter = (*local.Local)(nil)
+var _ StorageCopier = (*local.Local)(nil)
+var _ StorageMover = (*local.Local)(nil)
+var _ StorageStatter = (*alist.Alist)(nil)
+var _ StorageDeleter = (*alist.Alist)(nil)
+var _ StorageCopier = (*alist.Alist)(nil)
+var _ StorageMover = (*alist.Alist)(nil)
+var _ StorageStatter = (*webdav.Webdav)(nil)
+var _ StorageDeleter = (*webdav.Webdav)(nil)
+var _ StorageCopier = (*webdav.Webdav)(nil)
+var _ StorageMover = (*webdav.Webdav)(nil)
+var _ StorageStatter = (*s3.S3)(nil)
+var _ StorageDeleter = (*s3.S3)(nil)
+var _ StorageCopier = (*s3.S3)(nil)
+var _ StorageMover = (*s3.S3)(nil)
+var _ StorageMoveResumer = (*s3.S3)(nil)
+var _ StorageStatter = (*rclone.Rclone)(nil)
+var _ StorageDeleter = (*rclone.Rclone)(nil)
+var _ StorageCopier = (*rclone.Rclone)(nil)
+var _ StorageMover = (*rclone.Rclone)(nil)
+var _ StorageMoveResumer = (*rclone.Rclone)(nil)
+var _ StorageStatter = (*telegram.Telegram)(nil)
+var _ StorageDeleter = (*telegram.Telegram)(nil)
+var _ StorageCopier = (*telegram.Telegram)(nil)
+var _ StorageMover = (*telegram.Telegram)(nil)
+var _ StorageMoveResumer = (*telegram.Telegram)(nil)
 
 type StorageCloser interface {
 	Storage

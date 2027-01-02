@@ -95,6 +95,24 @@ Authorization: Bearer <your-token>
 
 ---
 
+### 存储文件
+
+以下接口用于浏览与修改存储中的文件。它们是唯一具备破坏性的存储接口，未配置 `web.api_token` 时会直接拒绝（`403 not_configured`），不会退回到进程自动生成的令牌，从而避免误调与人工操作无法区分。每次成功调用都会记录审计日志，包含凭据类型、存储、路径与结果。
+
+`capabilities` 由实际后端推导而非静态清单：初始化失败的存储不会出现在列表中，每一行也只带其真正支持的操作。
+
+| 接口 | 用途 |
+|---|---|
+| `GET /api/v1/storages/{id}/files?path=&limit=&offset=` | 列出目录，`total` 支持分页 |
+| `GET /api/v1/storages/{id}/files/stat?path=` | 查看单个路径 |
+| `DELETE /api/v1/storages/{id}/files?path=` | 删除单个文件 |
+| `POST /api/v1/storages/{id}/files/copy` | 将 `source_path` 复制到 `target_path` |
+| `POST /api/v1/storages/{id}/files/move` | 将 `source_path` 移动到 `target_path` |
+
+复制与移动的请求体为 `{"source_path": "...", "target_path": "...", "overwrite": false}`。它们不会自动改名：目标已存在时返回 `409 target_exists`，除非显式要求 `overwrite`。错误映射为 `400 invalid_path`（目录或越界路径）、`404 file_not_found`、`409 target_exists`、`501 not_supported`（后端不支持该操作，或 Telegram 账本行未记录消息 ID）以及 `502 storage_operation_failed`。
+
+---
+
 ### GET /api/v1/meta — API 与能力元数据
 
 返回冻结的 v1 能力词表和数据库 schema 版本。
@@ -105,7 +123,7 @@ Authorization: Bearer <your-token>
 {
   "api_version": "v1",
   "version": "1.0.0",
-  "schema_version": 3,
+  "schema_version": 5,
   "chat_id_format": "bot_api",
   "task_types": ["tgfiles", "tphpics", "parseditem", "directlinks", "aria2", "ytdlp", "transfer", "upload"],
   "task_statuses": ["queued", "running", "completed", "partial", "failed", "cancelled"],

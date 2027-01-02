@@ -13,8 +13,10 @@ import (
 // and the fork columns on users/watch_chats. Version 3 carries upstream's
 // schema step 2 (users.merge_forward): the fork claimed version 2 first, so
 // upstream steps are renumbered after it. Version 4 adds task ownership
-// (task_records.owner_user_id and its index).
-const CurrentSchemaVersion = 4
+// (task_records.owner_user_id and its index). Version 5 adds the Telegram
+// media-group ledger, the message mapping on telegram_saved_files, and the
+// move intents that make a non-atomic move resumable.
+const CurrentSchemaVersion = 5
 
 type schemaMigration struct {
 	version int
@@ -26,6 +28,14 @@ var schemaMigrations = []schemaMigration{
 	{version: 2, up: forkTables},
 	{version: 3, up: func(tx *gorm.DB) error { return tx.AutoMigrate(&User{}) }},
 	{version: 4, up: taskOwnershipSchema},
+	{version: 5, up: telegramLedgerSchema},
+}
+
+// telegramLedgerSchema adds the Telegram message mapping and the move intents.
+// Existing saved-file rows keep Mapped=false: their message ids were never
+// recorded and cannot be reconstructed, so they stay read-only.
+func telegramLedgerSchema(tx *gorm.DB) error {
+	return tx.AutoMigrate(&TelegramSavedFile{}, &TelegramMediaGroup{}, &TelegramMediaGroupItem{}, &FileMoveIntent{})
 }
 
 // taskOwnershipSchema adds task_records.owner_user_id. Existing rows stay 0:
@@ -65,11 +75,14 @@ var forkIndexes = []string{
 
 func forkTables(tx *gorm.DB) error {
 	if err := tx.AutoMigrate(
-		&User{},              // + media_filter
-		&WatchChat{},         // + media_type, storage_id, dir_path, last_message_id
-		&SavedFileDedup{},    // new fork table
-		&TelegramSavedFile{}, // new fork ledger table
-		&TaskRecord{},        // + owner_user_id
+		&User{},                   // + media_filter
+		&WatchChat{},              // + media_type, storage_id, dir_path, last_message_id
+		&SavedFileDedup{},         // new fork table
+		&TelegramSavedFile{},      // new fork ledger table
+		&TaskRecord{},             // + owner_user_id
+		&TelegramMediaGroup{},     // new fork table
+		&TelegramMediaGroupItem{}, // new fork table
+		&FileMoveIntent{},         // new fork table
 	); err != nil {
 		return err
 	}

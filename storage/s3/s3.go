@@ -5,10 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path"
+	"strings"
 
 	"github.com/charmbracelet/log"
 	"github.com/krau/SaveAny-Bot/common/utils/fsutil"
 	storconfig "github.com/krau/SaveAny-Bot/config/storage"
+	"github.com/krau/SaveAny-Bot/database"
 	"github.com/krau/SaveAny-Bot/pkg/enums/ctxkey"
 	storenum "github.com/krau/SaveAny-Bot/pkg/enums/storage"
 	"github.com/krau/SaveAny-Bot/pkg/s3"
@@ -162,6 +166,202 @@ func (m *S3) Exists(ctx context.Context, storagePath string) (bool, error) {
 
 func (m *S3) existsKey(ctx context.Context, key string) (bool, error) {
 	return m.client.Exists(ctx, key)
+}
+
+// Stat implements StorageStatter.
+func (m *S3) Stat(ctx context.Context, storagePath string) (storagetypes.FileInfo, error) {
+	relative, err := storagetypes.SecureJoin("", storagePath)
+	if err != nil {
+		return storagetypes.FileInfo{}, err
+	}
+	key, err := m.JoinStoragePath(relative)
+	if err != nil {
+		return storagetypes.FileInfo{}, err
+	}
+	info, err := m.client.HeadObject(ctx, key)
+	if err != nil {
+		return storagetypes.FileInfo{}, err
+	}
+	return storagetypes.FileInfo{
+		Name:    path.Base(relative),
+		Path:    relative,
+		Size:    info.Size,
+		IsDir:   false,
+		ModTime: info.ModTime,
+	}, nil
+}
+
+// Delete implements StorageDeleter. S3 has no prefix delete, so the only thing
+// to refuse is a key that names a folder marker.
+func (m *S3) Delete(ctx context.Context, storagePath string) error {
+	relative, err := storagetypes.SecureJoin("", storagePath)
+	if err != nil {
+		return err
+	}
+	if relative == "" || strings.HasSuffix(storagePath, "/") {
+		return fmt.Errorf("%w: %s", storagetypes.ErrDirectory, storagePath)
+	}
+	key, err := m.JoinStoragePath(relative)
+	if err != nil {
+		return err
+	}
+	m.logger.Infof("Deleting %s", relative)
+	return m.client.DeleteObject(ctx, key)
+}
+
+// Copy implements StorageCopier with a server-side copy.
+func (m *S3) Copy(ctx context.Context, sourcePath, targetPath string, overwrite bool) (string, error) {
+	source, err := storagetypes.SecureJoin("", sourcePath)
+	if err != nil {
+		return "", err
+	}
+	target, err := storagetypes.SecureJoin("", targetPath)
+	if err != nil {
+		return "", err
+	}
+	if source == "" || target == "" {
+		return "", fmt.Errorf("s3: copy needs a source and a target path")
+	}
+	if source == target {
+		return target, nil
+	}
+	sourceKey, err := m.JoinStoragePath(source)
+	if err != nil {
+		return "", err
+	}
+	targetKey, err := m.JoinStoragePath(target)
+	if err != nil {
+		return "", err
+	}
+	if _, err := m.client.HeadObject(ctx, sourceKey); err != nil {
+		return "", err
+	}
+	if err := m.client.CopyObject(ctx, sourceKey, targetKey, !overwrite); err != nil {
+		if errors.Is(err, storagetypes.ErrAlreadyExists) {
+			return "", fmt.Errorf("%w: %s", storagetypes.ErrAlreadyExists, targetPath)
+		}
+		return "", err
+	}
+	return target, nil
+}
+
+// Move implements StorageMover as a copy followed by a delete, because S3 has
+// no atomic move. The intent row written before the copy and cleared after the
+// delete is what makes an interrupted move recoverable.
+func (m *S3) Move(ctx context.Context, sourcePath, targetPath string, overwrite bool) (string, error) {
+	source, err := storagetypes.SecureJoin("", sourcePath)
+	if err != nil {
+		return "", err
+	}
+	target, err := storagetypes.SecureJoin("", targetPath)
+	if err != nil {
+		return "", err
+	}
+	if source == target {
+		return target, nil
+	}
+	storageID := m.config.GetID()
+	if storageID == 0 {
+		return "", storagetypes.ErrStorageIDUnbound
+	}
+	if err := database.RecordFileMoveIntent(ctx, storageID, source, target, overwrite); err != nil {
+		return "", err
+	}
+	if _, err := m.Copy(ctx, source, target, overwrite); err != nil {
+		if clearErr := database.ClearFileMoveIntent(ctx, storageID, source); clearErr != nil {
+			m.logger.Warnf("Failed to clear move intent after a failed copy: %v", clearErr)
+		}
+		return "", err
+	}
+	sourceKey, err := m.JoinStoragePath(source)
+	if err != nil {
+		return "", err
+	}
+	if err := m.client.DeleteObject(ctx, sourceKey); err != nil {
+		// The intent stays: the object exists twice and ResumeMoves finishes
+		// the delete once the backend is reachable again.
+		return "", err
+	}
+	if err := database.ClearFileMoveIntent(ctx, storageID, source); err != nil {
+		m.logger.Warnf("Failed to clear move intent for %s: %v", source, err)
+	}
+	return target, nil
+}
+
+// ResumeMoves finishes the moves a crash interrupted.
+func (m *S3) ResumeMoves(ctx context.Context) error {
+	storageID := m.config.GetID()
+	if storageID == 0 {
+		return nil
+	}
+	intents, err := database.ListFileMoveIntents(ctx, storageID)
+	if err != nil {
+		return err
+	}
+	for _, intent := range intents {
+		m.resumeMove(ctx, intent)
+	}
+	return nil
+}
+
+// resumeMove finishes one interrupted move. The source and target sizes decide
+// whether the copy landed: a copy preserves the object size, so equal sizes mean
+// the target is our object and the source can be removed. A target of another
+// size was written by someone else, and the move is abandoned rather than
+// deleting the source.
+func (m *S3) resumeMove(ctx context.Context, intent database.FileMoveIntent) {
+	sourceKey, err := m.JoinStoragePath(intent.SourcePath)
+	if err != nil {
+		m.logger.Warnf("Dropping move intent %s: %v", intent.SourcePath, err)
+		m.clearMoveIntent(ctx, intent)
+		return
+	}
+	targetKey, err := m.JoinStoragePath(intent.TargetPath)
+	if err != nil {
+		m.logger.Warnf("Dropping move intent %s: %v", intent.SourcePath, err)
+		m.clearMoveIntent(ctx, intent)
+		return
+	}
+	sourceInfo, sourceErr := m.client.HeadObject(ctx, sourceKey)
+	targetInfo, targetErr := m.client.HeadObject(ctx, targetKey)
+	switch {
+	case errors.Is(sourceErr, os.ErrNotExist) && errors.Is(targetErr, os.ErrNotExist):
+		m.clearMoveIntent(ctx, intent)
+	case errors.Is(sourceErr, os.ErrNotExist):
+		// Already moved.
+		m.logger.Infof("Move %s -> %s had already completed", intent.SourcePath, intent.TargetPath)
+		m.clearMoveIntent(ctx, intent)
+	case sourceErr != nil:
+		m.logger.Warnf("Cannot resume move %s: %v", intent.SourcePath, sourceErr)
+	case errors.Is(targetErr, os.ErrNotExist):
+		// The copy never landed; finish the whole move.
+		if _, err := m.Copy(ctx, intent.SourcePath, intent.TargetPath, intent.Overwrite); err != nil {
+			m.logger.Warnf("Failed to resume move %s -> %s: %v", intent.SourcePath, intent.TargetPath, err)
+			return
+		}
+		if err := m.client.DeleteObject(ctx, sourceKey); err != nil {
+			m.logger.Warnf("Failed to remove the source of move %s: %v", intent.SourcePath, err)
+			return
+		}
+		m.clearMoveIntent(ctx, intent)
+	case targetErr != nil:
+		m.logger.Warnf("Cannot resume move %s: %v", intent.SourcePath, targetErr)
+	case targetInfo.Size != sourceInfo.Size:
+		m.logger.Warnf("Leaving move %s unfinished: %s holds a different object", intent.SourcePath, intent.TargetPath)
+		m.clearMoveIntent(ctx, intent)
+	default:
+		if err := m.client.DeleteObject(ctx, sourceKey); err != nil {
+			m.logger.Warnf("Failed to remove the source of move %s: %v", intent.SourcePath, err)
+			return
+		}
+		m.clearMoveIntent(ctx, intent)
+	}
+}
+
+func (m *S3) clearMoveIntent(ctx context.Context, intent database.FileMoveIntent) {
+	if err := database.ClearFileMoveIntent(ctx, intent.StorageID, intent.SourcePath); err != nil {
+		m.logger.Warnf("Failed to clear move intent for %s: %v", intent.SourcePath, err)
+	}
 }
 
 // Close releases the idle keep-alive connections held by the client.

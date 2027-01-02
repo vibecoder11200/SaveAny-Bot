@@ -49,6 +49,11 @@ func NewHandler(deps Deps) http.Handler {
 	mux.HandleFunc("PUT /api/v1/storages/{storage_id}", s.updateStorage)
 	mux.HandleFunc("DELETE /api/v1/storages/{storage_id}", s.deleteStorage)
 	mux.HandleFunc("POST /api/v1/storages/{storage_id}/test", s.testStorage)
+	mux.HandleFunc("GET /api/v1/storages/{storage_id}/files", s.listStorageFiles)
+	mux.HandleFunc("GET /api/v1/storages/{storage_id}/files/stat", s.statStorageFile)
+	mux.HandleFunc("DELETE /api/v1/storages/{storage_id}/files", s.deleteStorageFile)
+	mux.HandleFunc("POST /api/v1/storages/{storage_id}/files/copy", s.copyStorageFile)
+	mux.HandleFunc("POST /api/v1/storages/{storage_id}/files/move", s.moveStorageFile)
 
 	mux.HandleFunc("GET /api/v1/users", s.listUsers)
 	mux.HandleFunc("POST /api/v1/users", s.createUser)

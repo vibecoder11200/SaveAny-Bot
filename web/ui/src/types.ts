@@ -126,6 +126,58 @@ export interface StorageTestResult {
   error?: string
 }
 
+/** What a live storage instance can do; derived from the backend, not a list. */
+export interface StorageCapabilities {
+  stat: boolean
+  delete: boolean
+  copy: boolean
+  move: boolean
+  recursive_delete: boolean
+  list: boolean
+  read: boolean
+}
+
+export interface StorageFileEntry {
+  name: string
+  path: string
+  size: number
+  is_dir: boolean
+  mod_time?: string
+  can_delete: boolean
+  can_copy: boolean
+  can_move: boolean
+}
+
+export interface StorageFilesResponse {
+  storage_id: number
+  storage_name: string
+  path: string
+  entries: StorageFileEntry[]
+  total: number
+  limit: number
+  offset: number
+  capabilities: StorageCapabilities
+}
+
+export interface StorageFileStatResponse {
+  storage_id: number
+  storage_name: string
+  entry: StorageFileEntry
+  capabilities: StorageCapabilities
+}
+
+export interface StorageFileOperationInput {
+  source_path: string
+  target_path: string
+  overwrite?: boolean
+}
+
+export interface StorageFileOperationResult {
+  storage_id: number
+  source_path: string
+  target_path?: string
+}
+
 export interface UserStorageFilter {
   storage_ids: number[]
   storage_names?: string[]
