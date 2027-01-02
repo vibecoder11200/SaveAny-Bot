@@ -1,9 +1,9 @@
 ---
 title: "Release report: v1.1.0-fork.3 pre-tag verification"
-status: published; production switch blocked on host DNS
+status: deployed to production
 date: 2027-01-02
 host: "160.30.113.48 (AnVPS, Ubuntu 24.04, 2 vCPU, 3 GB RAM, 35 GB disk)"
-real-tree: "main @ 9045d63"
+real-tree: "main @ b37b5b1, released tag a31bf43"
 ---
 
 # Release report: `v1.1.0-fork.3`
@@ -241,8 +241,60 @@ Resolution options, in order of preference:
 2. Ship the image over SSH and switch, accepting that hostname egress stays
    broken until DNS is fixed.
 
+## Production switch
+
+DNS returned (Tailscale logged back in, `api.github.com` and `ghcr.io` resolve),
+`docker pull` fetched the image (digest
+`sha256:5a4c2b0ae6ded1bc84e43e720a7bd68c29f72c58bcbd4c7dda061e42c0c6bd6c`), and the
+switch ran at 16:51 local time on 2027-01-02:
+
+1. `docker compose stop`, `PRAGMA wal_checkpoint(TRUNCATE)` -> `(0, 0, 0)`,
+   `PRAGMA integrity_check` -> `ok`, schema 3, counts
+   users 5 / watch_chats 3 / saved_file_dedups 2366 / telegram_saved_files 2786 /
+   task_records 12 / storages 6.
+2. `cp -a data data.pre-fork.3` (3.2 MB, DB included) and
+   `docker-compose.yml.pre-fork.3` beside it.
+3. `web.api_token` generated (43 chars), written to
+   `/root/saveany-web-api-token` (0600) and stored in the `web` settings row.
+4. `image:` retagged to `1.1.0-fork.3` in
+   `/opt/saveany-bot.v1-new/docker-compose.yml`; everything else (host network,
+   entrypoint override, `--data-dir /app/data --config /app/config.toml
+   --fork-db /srv/v0.db`, mounts) left as it was.
+5. `docker compose up -d`.
+
+Verification after the switch:
+
+| Check | Result |
+|---|---|
+| `GET /health` | `{"status":"ok","version":"1.1.0-fork.3"}` |
+| `GET /api/v1/meta` with the token | `{"api_version":"v1","schema_version":5}`, `jq -e '.schema_version==5'` passes |
+| Boot log | `Database snapshot written to /app/data/saveany.db.pre-v3`, `Database initialized`, `successfully loaded 6 storages`, `Bot initialization completed` |
+| Snapshot | `data/saveany.db.pre-v3`, 1,081,344 bytes, mode 0600 |
+| Schema and counts | schema 5, `owner_user_id` present, users 5 / watch_chats 3 / dedup 2366 / tg-saved 2786 / tasks 12 / storages 6, integrity `ok` |
+| Userbot | `User client logged in successfully: Zyn` — session intact |
+| Destructive route gate | anonymous `DELETE` -> 401; with the API token a missing path -> 404 `file_not_found`, so `requireExplicitAPIToken` is satisfied |
+| Updater | `{"current":"1.1.0-fork.3","latest":"1.1.0-fork.3","available":false,"updatable":false,"docker":true}` plus the release notes |
+| Watch catch-up | ran for 3 watches; two logged `no peer for chat ...`, which is the peer cache, not the cursors |
+
+Rollback remains available: stop the container, restore
+`data.pre-fork.3`, point the image back at `1.1.0-fork.2`, start.
+
+## Open items after the switch
+
+- **Bot-path smoke pending a real message.** Save a file twice in Telegram to
+  confirm dedup skip and `/history`; those paths cannot be exercised from the API
+  (API tasks carry no user scope by design).
+- **Peer cache.** Two watched chats logged `no peer` during the catch-up. Run
+  `/watch` -> **Sync peers** (userbot) so those chats resolve and their backfill
+  can proceed; the cursors were not touched.
+- **Alist storage.** `Drive Hub Hehe` lists as `500 ... object not found`: its
+  `base_path` (`/3X`) does not exist on the Alist instance at
+  `http://127.0.0.1:5244`. The API reports it faithfully as `502
+  storage_operation_failed`. This predates the release; fix the path or the
+  storage in the console.
+- **DNS was the only blocker found**, and it was environmental: Tailscale had
+  logged out while remaining the sole resolver.
+
 ## Pending gates
 
-1. Production approval (granted for the token decision, not yet for the switch):
-   switch `saveany-bot-v1` to `1.1.0-fork.3`, set `web.api_token`, verify with
-   failing checks, record the final section here — after DNS is restored.
+None. The release is published and production runs it.
