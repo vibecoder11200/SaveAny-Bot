@@ -44,6 +44,11 @@ invisible to it.
   never touched this disk.
 - **Overwrite disables creation-time checks**: choosing overwrite means the
   user asked to replace, so dedup does not second-guess it.
+- **A skip is reported as a skip**: the single-file notification names the
+  duplicate and the path it already lives at, a batch summary counts skipped
+  files apart from saved ones (including skips decided while the batch runs),
+  and a task whose every file was skipped ends with the `skipped` status
+  instead of `completed`.
 - Watch tasks run the same layers, except that the `skip` conflict strategy
   asks the backend instead of the user: `Storage.Exists` on the destination
   path drops the file from the batch, silent because a watched chat has no

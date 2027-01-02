@@ -46,6 +46,9 @@ type Event struct {
 	Partial bool
 	// Cancelled marks a run stopped by user cancellation.
 	Cancelled bool
+	// Skipped marks a finished run that saved nothing because dedup or a
+	// storage size policy dropped every file it handled.
+	Skipped bool
 }
 
 // Sink receives task events. Implementations must be safe for concurrent use.

@@ -44,6 +44,14 @@ type Task struct {
 	processing   map[string]TaskElementInfo
 	processingMu sync.RWMutex
 	failed       map[string]error
+	skipped      map[string]bool
+}
+
+// markSkipped records a policy skip so ItemResults can report it.
+func (t *Task) markSkipped(id string) {
+	t.processingMu.Lock()
+	t.skipped[id] = true
+	t.processingMu.Unlock()
 }
 
 // Title implements core.Executable.
@@ -103,6 +111,7 @@ func NewTransferTask(
 		processing:   make(map[string]TaskElementInfo),
 		IgnoreErrors: ignoreErrors,
 		failed:       make(map[string]error),
+		skipped:      make(map[string]bool),
 	}
 	return task
 }

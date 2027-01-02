@@ -56,6 +56,7 @@ const statusOptions = computed(() => [
   { value: 'running', label: t('tasks.status.running') },
   { value: 'completed', label: t('tasks.status.completed') },
   { value: 'partial', label: t('tasks.status.partial') },
+  { value: 'skipped', label: t('tasks.status.skipped') },
   { value: 'failed', label: t('tasks.status.failed') },
   { value: 'cancelled', label: t('tasks.status.cancelled') },
 ])

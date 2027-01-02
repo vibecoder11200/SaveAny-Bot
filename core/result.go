@@ -35,6 +35,13 @@ type ResultReporter interface {
 	ItemResults() []ItemResult
 }
 
+// SkipReporter exposes how many files a task handled without saving any of
+// them, for tasks that keep no per-file rows. Lifecycle reads it after Execute
+// so a run that only produced policy skips is not recorded as a completed save.
+type SkipReporter interface {
+	SkippedFiles() (skipped int, total int)
+}
+
 func collectItemResults(task Executable) []ItemResult {
 	reporter, ok := task.(ResultReporter)
 	if !ok {

@@ -133,6 +133,7 @@ func (t *Task) processElement(ctx context.Context, elem TaskElement) error {
 		skip, uploadHash := database.DedupSkipByHash(ctx, logger, t.DedupScope(), targetID, tempFile.Name(), storagePath)
 		if skip {
 			logger.Infof("dedup skip: %s already saved", elem.FileInfo.Name)
+			t.markSkipped(elem.ID)
 		} else {
 			logger.Infof("Uploading file to storage (size: %d bytes)", size)
 			savedPath, err := storage.SaveWithPath(ctx, elem.TargetStorage, tempFile, storagePath)

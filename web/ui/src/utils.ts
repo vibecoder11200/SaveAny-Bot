@@ -96,6 +96,7 @@ const taskStatusLabels: Record<string, string> = {
   running: 'states.running',
   completed: 'states.completed',
   partial: 'states.partial',
+  skipped: 'states.skipped',
   failed: 'states.failed',
   cancelled: 'states.cancelled',
 }
@@ -113,6 +114,8 @@ export function taskStatusTone(status: string): string {
       return 'success'
     case 'partial':
       return 'warning'
+    case 'skipped':
+      return 'muted'
     case 'failed':
       return 'danger'
     case 'cancelled':

@@ -8,7 +8,7 @@ export type JsonValue =
 
 export type JsonObject = { [key: string]: JsonValue }
 
-export type TaskStatus = 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled'
+export type TaskStatus = 'queued' | 'running' | 'completed' | 'partial' | 'skipped' | 'failed' | 'cancelled'
 
 export interface TaskProgress {
   total_bytes?: number

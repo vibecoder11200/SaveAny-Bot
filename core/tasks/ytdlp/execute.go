@@ -68,6 +68,7 @@ func (t *Task) Execute(ctx context.Context) error {
 
 	logger.Infof("Transferring %d file(s) to storage %s", len(downloadedFiles), t.Storage.Name())
 	for _, relPath := range downloadedFiles {
+		t.totalFiles.Add(1)
 		if err := t.transferFile(ctx, tempDir, relPath); err != nil {
 			logger.Errorf("File transfer failed: %v", err)
 			if t.Progress != nil {
@@ -223,6 +224,7 @@ func (t *Task) transferFile(ctx context.Context, tempDir, relPath string) error 
 	skip, uploadHash := database.DedupSkipByHash(ctx, logger, t.DedupScope(), storageID, f.Name(), destPath)
 	if skip {
 		logger.Infof("dedup skip: %s already saved", relPath)
+		t.skippedFiles.Add(1)
 		return nil
 	}
 	if err := t.Storage.Save(ctx, f, destPath); err != nil {

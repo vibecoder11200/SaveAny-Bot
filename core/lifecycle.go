@@ -68,9 +68,11 @@ func runTask(ctx context.Context, qtask *queue.Task[Executable]) {
 	case countItems(items, ItemStatusFailed) > 0:
 		status = taskstatus.Partial
 		finished["error"] = partialError(items)
+	case savedNothing(task, items):
+		status = taskstatus.Skipped
 	}
 	var actualPath string
-	if isUpload && status == taskstatus.Completed && len(items) == 1 {
+	if isUpload && (status == taskstatus.Completed || status == taskstatus.Skipped) && len(items) == 1 {
 		actualPath = items[0].Path
 		finished["path"] = actualPath
 	}
@@ -134,11 +136,32 @@ func runTask(ctx context.Context, qtask *queue.Task[Executable]) {
 		logger.Infof("Task %s completed successfully", qtask.ID)
 		event.Path = actualPath
 		hook = hooks.TaskSuccess
+	case taskstatus.Skipped:
+		// Every file was dropped by dedup or a size policy: the run finished
+		// cleanly but nothing new was written, so no success hook fires.
+		logger.Infof("Task %s skipped every file; nothing was saved", qtask.ID)
+		event.Path = actualPath
+		event.Skipped = true
 	}
 	taskevent.Emit(taskCtx, event)
 	if err := ExecCommandString(ctx, hook); err != nil {
 		logger.Errorf("Failed to execute %s hook for task %s: %v", status, qtask.ID, err)
 	}
+}
+
+// savedNothing reports a run whose only outcome was policy skips: nothing was
+// written and nothing failed. Per-file rows decide it when the task keeps
+// them; SkipReporter covers tasks that only know their counters.
+func savedNothing(task Executable, items []ItemResult) bool {
+	if len(items) > 0 {
+		return countItems(items, ItemStatusSkipped) == len(items)
+	}
+	reporter, ok := task.(SkipReporter)
+	if !ok {
+		return false
+	}
+	skipped, total := reporter.SkippedFiles()
+	return skipped > 0 && skipped == total
 }
 
 func taskItemRecords(items []ItemResult) ([]database.TaskItemRecord, []database.TaskItemMetadata) {

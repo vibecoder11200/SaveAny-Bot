@@ -102,6 +102,7 @@ func (t *Task) processPic(ctx context.Context, picUrl string, index int) error {
 					database.RecordDedupAfterUpload(ctx, logger, t.DedupScope(), storageID, "", uploadHash, 0, destPath)
 				}
 			} else {
+				t.skippedPics.Add(1)
 				err = nil
 			}
 			if err != nil {

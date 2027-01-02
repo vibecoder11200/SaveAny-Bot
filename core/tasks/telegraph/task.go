@@ -13,6 +13,7 @@ import (
 
 var _ core.Executable = (*Task)(nil)
 var _ core.DestinationInfo = (*Task)(nil)
+var _ core.SkipReporter = (*Task)(nil)
 
 type Task struct {
 	// UserID is the users.id of the creating user; 0 (web API) disables
@@ -35,6 +36,13 @@ type Task struct {
 	cannotStream bool
 	totalpics    int
 	downloaded   atomic.Int64
+	// skippedPics counts pictures the content dedup dropped before any upload.
+	skippedPics atomic.Int64
+}
+
+// SkippedFiles implements core.SkipReporter.
+func (t *Task) SkippedFiles() (int, int) {
+	return int(t.skippedPics.Load()), t.totalpics
 }
 
 // Title implements core.Exectable.

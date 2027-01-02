@@ -88,6 +88,7 @@ const (
 	TaskStatusRunning   = taskstatus.Running
 	TaskStatusCompleted = taskstatus.Completed
 	TaskStatusPartial   = taskstatus.Partial
+	TaskStatusSkipped   = taskstatus.Skipped
 	TaskStatusFailed    = taskstatus.Failed
 	TaskStatusCancelled = taskstatus.Cancelled
 )

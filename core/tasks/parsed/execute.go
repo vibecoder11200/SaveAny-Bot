@@ -146,6 +146,7 @@ func (t *Task) processResource(ctx context.Context, resource parser.Resource) er
 		destPath := path.Join(t.StorPath, filename)
 		skip, uploadHash := database.DedupSkipByHash(ctx, logger, t.DedupScope(), storageID, cacheFile.Name(), destPath)
 		if skip {
+			t.skippedResources.Add(1)
 			return nil
 		}
 		if err := t.Stor.Save(ctx, cacheFile, destPath); err != nil {

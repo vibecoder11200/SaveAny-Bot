@@ -38,6 +38,8 @@ func TestUploadTaskLifecycle(t *testing.T) {
 		cancel     bool
 		interrupt  bool
 		badResults bool
+		skipItems  bool
+		skipReport bool
 		want       taskstatus.Status
 	}{
 		{name: "queued cancellation", enqueue: true, cancel: true, want: taskstatus.Cancelled},
@@ -45,6 +47,8 @@ func TestUploadTaskLifecycle(t *testing.T) {
 		{name: "running cancellation", enqueue: true, start: true, cancel: true, want: taskstatus.Cancelled},
 		{name: "shutdown interruption", enqueue: true, start: true, interrupt: true, want: taskstatus.Queued},
 		{name: "persist then clean", enqueue: true, start: true, want: taskstatus.Completed},
+		{name: "every item skipped", enqueue: true, start: true, skipItems: true, want: taskstatus.Skipped},
+		{name: "skip reporter covers the run", enqueue: true, start: true, skipReport: true, want: taskstatus.Skipped},
 		{name: "persistence failure retains payload", enqueue: true, start: true, badResults: true, want: taskstatus.Running},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
@@ -100,6 +104,13 @@ func TestUploadTaskLifecycle(t *testing.T) {
 			}
 			if scenario.badResults {
 				task.items = append(task.items, task.items[0])
+			}
+			if scenario.skipItems {
+				task.items = []ItemResult{{Index: 1, Path: "existing.txt", Status: ItemStatusSkipped}}
+			}
+			if scenario.skipReport {
+				task.items = nil
+				task.skipped, task.total = 2, 2
 			}
 			if scenario.want == taskstatus.Completed {
 				taskCtx = taskevent.WithSink(taskCtx, taskevent.SinkFunc(func(event taskevent.Event) {
@@ -166,14 +177,21 @@ func TestUploadTaskLifecycle(t *testing.T) {
 					t.Fatalf("cancelled task items = %+v, %v", items, err)
 				}
 			}
+			if scenario.skipItems {
+				items, err := database.ListTaskItems(ctx, id)
+				if err != nil || len(items) != 1 || items[0].Status != "skipped" {
+					t.Fatalf("skipped task items = %+v, %v", items, err)
+				}
+			}
 		})
 	}
 }
 
 type uploadLifecycleTask struct {
-	id    string
-	run   func(context.Context) error
-	items []ItemResult
+	id             string
+	run            func(context.Context) error
+	items          []ItemResult
+	skipped, total int
 }
 
 func (*uploadLifecycleTask) Type() tasktype.TaskType { return tasktype.TaskTypeUpload }
@@ -183,3 +201,4 @@ func (task *uploadLifecycleTask) Execute(ctx context.Context) error {
 	return task.run(ctx)
 }
 func (task *uploadLifecycleTask) ItemResults() []ItemResult { return task.items }
+func (task *uploadLifecycleTask) SkippedFiles() (int, int)  { return task.skipped, task.total }

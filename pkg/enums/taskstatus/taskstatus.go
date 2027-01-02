@@ -9,6 +9,9 @@ const (
 	Running   Status = "running"
 	Completed Status = "completed"
 	Partial   Status = "partial"
+	// Skipped marks a task that saved nothing because dedup or a storage size
+	// policy dropped every file it handled — a finished run, not a failure.
+	Skipped   Status = "skipped"
 	Failed    Status = "failed"
 	Cancelled Status = "cancelled"
 )
@@ -18,7 +21,7 @@ func (s Status) String() string { return string(s) }
 // IsTerminal reports whether the status is a final state.
 func (s Status) IsTerminal() bool {
 	switch s {
-	case Completed, Partial, Failed, Cancelled:
+	case Completed, Partial, Skipped, Failed, Cancelled:
 		return true
 	default:
 		return false
@@ -26,5 +29,5 @@ func (s Status) IsTerminal() bool {
 }
 
 func Values() []Status {
-	return []Status{Queued, Running, Completed, Partial, Failed, Cancelled}
+	return []Status{Queued, Running, Completed, Partial, Skipped, Failed, Cancelled}
 }

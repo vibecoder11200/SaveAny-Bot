@@ -185,6 +185,8 @@ func (t *TaskProgressInfo) Emit(e taskevent.Event) {
 			t.Status = TaskStatusFailed
 		case e.Partial:
 			t.Status = TaskStatusPartial
+		case e.Skipped:
+			t.Status = TaskStatusSkipped
 		default:
 			t.Status = TaskStatusCompleted
 		}

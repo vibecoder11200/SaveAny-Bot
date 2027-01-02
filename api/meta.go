@@ -49,6 +49,7 @@ func (s *server) meta(w http.ResponseWriter, _ *http.Request) {
 			string(TaskStatusRunning),
 			string(TaskStatusCompleted),
 			string(TaskStatusPartial),
+			string(TaskStatusSkipped),
 			string(TaskStatusFailed),
 			string(TaskStatusCancelled),
 		},

@@ -160,6 +160,7 @@ func (t *Task) transferFiles(ctx context.Context) error {
 			continue
 		}
 
+		t.totalFiles.Add(1)
 		if err := t.transferFile(ctx, file.Path); err != nil {
 			return err
 		}
@@ -207,6 +208,7 @@ func (t *Task) transferFile(ctx context.Context, filePath string) error {
 	skip, uploadHash := database.DedupSkipByHash(ctx, logger, t.DedupScope(), storageID, filePath, destPath)
 	if skip {
 		logger.Infof("dedup skip: %s already saved", fileName)
+		t.skippedFiles.Add(1)
 		return nil
 	}
 	if err := t.Storage.Save(ctx, f, destPath); err != nil {

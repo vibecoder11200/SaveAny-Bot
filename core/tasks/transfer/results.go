@@ -29,6 +29,8 @@ func (t *Task) ItemResults() []core.ItemResult {
 		if err := t.failed[elem.ID]; err != nil {
 			result.Status = core.ItemStatusFailed
 			result.Error = err.Error()
+		} else if t.skipped[elem.ID] {
+			result.Status = core.ItemStatusSkipped
 		}
 		results = append(results, result)
 	}

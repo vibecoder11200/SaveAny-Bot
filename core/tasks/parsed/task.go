@@ -17,6 +17,7 @@ import (
 
 var _ core.Executable = (*Task)(nil)
 var _ core.DestinationInfo = (*Task)(nil)
+var _ core.SkipReporter = (*Task)(nil)
 
 type Task struct {
 	// UserID is the users.id of the creating user; 0 (web API) disables
@@ -40,8 +41,16 @@ type Task struct {
 	downloaded      atomic.Int64
 	totalBytes      int64
 	downloadedBytes atomic.Int64
-	processing      map[string]ResourceInfo
-	processingMu    sync.RWMutex
+	// skippedResources counts resources the content dedup dropped before any
+	// upload.
+	skippedResources atomic.Int64
+	processing       map[string]ResourceInfo
+	processingMu     sync.RWMutex
+}
+
+// SkippedFiles implements core.SkipReporter.
+func (t *Task) SkippedFiles() (int, int) {
+	return int(t.skippedResources.Load()), int(t.totalResources)
 }
 
 // Title implements core.Exectable.

@@ -3,6 +3,7 @@ package ytdlp
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 
 	"github.com/krau/SaveAny-Bot/core"
 	"github.com/krau/SaveAny-Bot/pkg/enums/tasktype"
@@ -11,6 +12,7 @@ import (
 
 var _ core.Executable = (*Task)(nil)
 var _ core.DestinationInfo = (*Task)(nil)
+var _ core.SkipReporter = (*Task)(nil)
 
 type Task struct {
 	// UserID is the users.id of the creating user; 0 (web API) disables
@@ -28,6 +30,16 @@ type Task struct {
 	Storage  storage.Storage
 	StorPath string
 	Progress ProgressTracker
+
+	// totalFiles is the number of downloaded files handed to the storage;
+	// skippedFiles counts those the content dedup dropped before any upload.
+	totalFiles   atomic.Int64
+	skippedFiles atomic.Int64
+}
+
+// SkippedFiles implements core.SkipReporter.
+func (t *Task) SkippedFiles() (int, int) {
+	return int(t.skippedFiles.Load()), int(t.totalFiles.Load())
 }
 
 // Title implements core.Executable.

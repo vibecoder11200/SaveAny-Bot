@@ -32,6 +32,7 @@ func (f *File) FileSize() int64 {
 
 var _ core.Executable = (*Task)(nil)
 var _ core.DestinationInfo = (*Task)(nil)
+var _ core.SkipReporter = (*Task)(nil)
 
 type Task struct {
 	// UserID is the users.id of the creating user; 0 (web API) disables
@@ -55,8 +56,15 @@ type Task struct {
 	downloadedBytes atomic.Int64
 	totalFiles      int64
 	downloaded      atomic.Int64
-	processing      map[string]*File
-	processingMu    sync.RWMutex
+	// skippedFiles counts links the content dedup dropped before any upload.
+	skippedFiles atomic.Int64
+	processing   map[string]*File
+	processingMu sync.RWMutex
+}
+
+// SkippedFiles implements core.SkipReporter.
+func (t *Task) SkippedFiles() (int, int) {
+	return int(t.skippedFiles.Load()), int(t.totalFiles)
 }
 
 // Title implements core.Exectable.

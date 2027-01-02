@@ -178,6 +178,7 @@ func (t *Task) processLink(ctx context.Context, file *File) error {
 		storageID := storage.ID(t.Storage)
 		destPath := filepath.Join(t.StorPath, file.Name)
 		if skip, hash := database.DedupSkipByHash(ctx, logger, t.DedupScope(), storageID, cacheFile.Name(), destPath); skip {
+			t.skippedFiles.Add(1)
 			return nil
 		} else if hash != "" {
 			file.uploadHash = hash
