@@ -5,12 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/gotd/td/tg"
 	userclient "github.com/krau/SaveAny-Bot/client/user"
+	"github.com/krau/SaveAny-Bot/common/i18n"
+	"github.com/krau/SaveAny-Bot/common/i18n/i18nk"
+	"github.com/krau/SaveAny-Bot/common/utils/tgutil"
 	"github.com/krau/SaveAny-Bot/database"
 	"github.com/krau/SaveAny-Bot/pkg/tfile"
 	"github.com/krau/mygotg/ext"
@@ -490,4 +494,37 @@ func TestFlushChatOnlyFlushesCatchUpBuffers(t *testing.T) {
 	if mixedCalls != 1 {
 		t.Fatalf("FlushChat mixed-buffer calls = %d, want 1 (a backfill member must force the flush)", mixedCalls)
 	}
+}
+
+// The no-peer notice must say what happened and how to unblock the backfill:
+// a skipped watch is otherwise silent, which is exactly the failure mode this
+// key exists to fix.
+func TestWatchCatchUpNoPeerNotice(t *testing.T) {
+	for _, tc := range []struct {
+		lang string
+		want []string
+	}{
+		{lang: "en", want: []string{"2 watched chat(s)", "-1001, -1002", "Sync peers"}},
+		{lang: "zh-Hans", want: []string{"2 个已监听聊天", "-1001, -1002", "同步对话"}},
+	} {
+		t.Run(tc.lang, func(t *testing.T) {
+			i18n.Init(tc.lang)
+			text, entities, err := tgutil.RenderHTML(i18n.T(i18nk.BotMsgWatchCatchupSkippedNoPeer, tgutil.EscapeHTMLTemplateData(map[string]any{
+				"Count": 2,
+				"Chats": "-1001, -1002",
+			})))
+			if err != nil {
+				t.Fatalf("render: %v", err)
+			}
+			if len(entities) == 0 {
+				t.Fatal("notice lost its formatting entities")
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(text, want) {
+					t.Fatalf("notice %q does not contain %q", text, want)
+				}
+			}
+		})
+	}
+	i18n.Init("")
 }

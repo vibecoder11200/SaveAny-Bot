@@ -83,6 +83,10 @@ was down, through the exact same intake path as live events:
   live/catch-up overlap window would then duplicate files.
 - A summary message (fetched / enqueued / albums / capped) is sent when
   something was fetched; quiet restarts are silent.
+- A watched chat the bot has no cached peer for cannot be backfilled at all.
+  Instead of only a log warning, the owner gets one notice per boot naming
+  those chats and the fix: `/watch` → Sync peers, then restart. The cursor is
+  untouched, so the next boot backfills the same window.
 
 The catch-up requires the userbot to be enabled (it fetches history), waits
 for a connected client before it starts, and runs exactly once per process

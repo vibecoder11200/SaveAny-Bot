@@ -3,6 +3,8 @@ package handlers
 import (
 	"context"
 	"fmt"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -158,6 +160,9 @@ func RunWatchCatchUp(botCtx *ext.Context, fetchResolve func() *ext.Context) {
 	// starve the watches behind it.
 	offset := int(time.Now().Unix()/3600) % len(watches)
 	enqueuedTotal := int64(0)
+	// Watches whose chat never resolved to a peer cannot be backfilled; the
+	// owner hears about it once per boot instead of only a log line.
+	missingByUser := make(map[uint][]int64)
 	for i := 0; i < len(watches); i++ {
 		watch := watches[(i+offset)%len(watches)]
 		if enqueuedTotal >= watchCatchUpBootFileCap || time.Since(bootStart) >= watchCatchUpBootWallCap {
@@ -167,19 +172,25 @@ func RunWatchCatchUp(botCtx *ext.Context, fetchResolve func() *ext.Context) {
 				enqueuedTotal, time.Since(bootStart).Round(time.Second), len(watches)-i)
 			break
 		}
-		enqueuedTotal += int64(runWatchCatchUpOne(botCtx, uctx, watch))
+		enqueued, peerMissing := runWatchCatchUpOne(botCtx, uctx, watch)
+		enqueuedTotal += int64(enqueued)
+		if peerMissing {
+			missingByUser[watch.UserID] = append(missingByUser[watch.UserID], watch.ChatID)
+		}
 		// Pace the sequential watch loop: at least 1s between getHistory
 		// RPCs across watches.
 		time.Sleep(watchCatchUpPacing)
 	}
+	sendWatchCatchUpNoPeer(botCtx, uctx, missingByUser)
 	logger.Info("Watch catch-up: finished")
 }
 
 // runWatchCatchUpOne backfills one watch and returns how many files it
 // durably resolved (enqueued or dedup-skipped): the boot budget counts
 // resolved intake volume, not just task creation, so a run of pure
-// dedup-skips still consumes budget honestly.
-func runWatchCatchUpOne(botCtx *ext.Context, uctx *ext.Context, watch *database.WatchChat) (enqueued int) {
+// dedup-skips still consumes budget honestly. peerMissing reports a watch it
+// could not start at all because the chat has no cached peer.
+func runWatchCatchUpOne(botCtx *ext.Context, uctx *ext.Context, watch *database.WatchChat) (enqueued int, peerMissing bool) {
 	counters := &watchCatchUpCounters{}
 	defer func() { enqueued = counters.enqueueCount() }()
 	// Claims deduplicate live vs backfill intake; clear this watch's claims
@@ -189,7 +200,7 @@ func runWatchCatchUpOne(botCtx *ext.Context, uctx *ext.Context, watch *database.
 	peer := telegram.ResolveInputPeer(uctx, watch.ChatID)
 	if peer == nil {
 		logger.Warnf("Watch catch-up: no peer for chat %d, skipping watch %d", watch.ChatID, watch.ID)
-		return
+		return 0, true
 	}
 	cursor := int64(0)
 	if watch.LastMessageID != nil {
@@ -410,23 +421,56 @@ func sendWatchCatchUpSummary(botCtx *ext.Context, uctx *ext.Context, watch *data
 		logger.Errorf("Watch catch-up: failed to get user %d for summary: %v", watch.UserID, err)
 		return
 	}
-	text, entities, err := tgutil.RenderHTML(i18n.T(i18nk.BotMsgWatchCatchupSummary, tgutil.EscapeHTMLTemplateData(map[string]any{
+	if err := sendWatchCatchUpMessage(botCtx, uctx, user.ChatID, i18nk.BotMsgWatchCatchupSummary, map[string]any{
 		"Chat":     watch.ChatID,
 		"Fetched":  fetched,
 		"Enqueued": enqueued,
 		"Albums":   albums,
 		"Capped":   capped,
 		"Cap":      watchCatchUpCap,
-	})))
-	if err != nil {
-		logger.Errorf("Watch catch-up: failed to render summary: %s", err)
-		return
-	}
-	sendCtx := newBotContext(uctx, botCtx)
-	if _, err := sendCtx.SendMessage(user.ChatID, &tg.MessagesSendMessageRequest{
-		Message:  text,
-		Entities: entities,
 	}); err != nil {
 		logger.Errorf("Watch catch-up: failed to send summary to user %d: %s", user.ChatID, err)
 	}
+}
+
+// sendWatchCatchUpNoPeer tells each owner which watched chats could not be
+// backfilled for lack of a cached peer: the run did not advance their cursor,
+// so the notice names the recovery step instead of leaving only a log line.
+func sendWatchCatchUpNoPeer(botCtx *ext.Context, uctx *ext.Context, missingByUser map[uint][]int64) {
+	logger := log.FromContext(uctx)
+	for userID, chats := range missingByUser {
+		user, err := database.GetUserByID(uctx, userID)
+		if err != nil {
+			logger.Errorf("Watch catch-up: failed to get user %d for the peer notice: %v", userID, err)
+			continue
+		}
+		ids := make([]string, 0, len(chats))
+		for _, chatID := range chats {
+			ids = append(ids, strconv.FormatInt(chatID, 10))
+		}
+		if err := sendWatchCatchUpMessage(botCtx, uctx, user.ChatID, i18nk.BotMsgWatchCatchupSkippedNoPeer, map[string]any{
+			"Count": len(chats),
+			"Chats": strings.Join(ids, ", "),
+		}); err != nil {
+			logger.Errorf("Watch catch-up: failed to send the peer notice to user %d: %s", user.ChatID, err)
+		}
+	}
+}
+
+// sendWatchCatchUpMessage renders key with data and sends it to one private
+// chat through a per-call copy of the bot context: an ext context keeps a
+// message-ID random source that is not safe to share with the live listener.
+func sendWatchCatchUpMessage(botCtx *ext.Context, uctx *ext.Context, userChatID int64, key i18nk.Key, data map[string]any) error {
+	text, entities, err := tgutil.RenderHTML(i18n.T(key, tgutil.EscapeHTMLTemplateData(data)))
+	if err != nil {
+		return fmt.Errorf("render %s: %w", key, err)
+	}
+	sendCtx := newBotContext(uctx, botCtx)
+	if _, err := sendCtx.SendMessage(userChatID, &tg.MessagesSendMessageRequest{
+		Message:  text,
+		Entities: entities,
+	}); err != nil {
+		return fmt.Errorf("send %s: %w", key, err)
+	}
+	return nil
 }
