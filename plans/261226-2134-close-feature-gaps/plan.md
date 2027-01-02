@@ -43,6 +43,16 @@ Red-team decisions locked: explicit `web.owner_chat_id`; `owner_user_id` (not `u
 | 5 | Delete/Copy/Move/Stat exist per backend with explicit 409/501 semantics, album-safe Telegram ledger, and a capability-aware browser | P1 |
 | 6 | Docs cover every route and fork command, with a CI route-coverage check | P1 |
 
+## Progress
+
+Phases 1 to 6 are done and committed on `main`; phase 7 is prepared but not
+started. The release handover for `v1.1.0-fork.3` is
+[reports/phase-07-release-checklist.md](./reports/phase-07-release-checklist.md):
+it records the local matrix results, the parity gaps that must close on the
+release host, and the steps behind each approval gate. Nothing has been pushed,
+tagged or deployed; phase 7 waits on the release approval and then on the
+production approval.
+
 ## Phases
 
 | # | Phase | Status |
