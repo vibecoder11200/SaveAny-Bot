@@ -19,6 +19,7 @@ func GetAllUsers(ctx context.Context) ([]User, error) {
 	var users []User
 	err := db.WithContext(ctx).
 		Preload(clause.Associations).
+		Order("id ASC").
 		Find(&users).Error
 	return users, err
 }

@@ -113,6 +113,6 @@ func LoadPlugins(ctx context.Context, dir string) error {
 	return js.LoadPlugins(ctx, dir)
 }
 
-func AddPlugin(ctx context.Context, code string, name string) error {
+func AddPlugin(ctx context.Context, code string, name string) (string, error) {
 	return js.AddPlugin(ctx, code, name)
 }

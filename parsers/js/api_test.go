@@ -26,7 +26,9 @@ func TestPostJSON(t *testing.T) {
 	defer server.Close()
 
 	rt := moejs.NewRuntime(moejs.Options{})
-	if err := rt.SetGlobal("ghttp", jsGhttp(rt)); err != nil {
+	egress := new(pluginEgress)
+	egress.SetAllowHosts([]string{"127.0.0.1"})
+	if err := rt.SetGlobal("ghttp", jsGhttp(rt, egress)); err != nil {
 		t.Fatalf("SetGlobal: %v", err)
 	}
 	module, err := moejs.Compile("post_json.js", `
@@ -84,7 +86,9 @@ func TestPostJSONRejectsInvalidResponseJSON(t *testing.T) {
 	defer server.Close()
 
 	rt := moejs.NewRuntime(moejs.Options{})
-	result, err := postJSON(rt, server.Client(), server.URL, moejs.Undefined())
+	egress := new(pluginEgress)
+	egress.SetAllowHosts([]string{"127.0.0.1"})
+	result, err := postJSON(rt, server.Client(), egress, server.URL, moejs.Undefined())
 	if err != nil {
 		t.Fatalf("postJSON: %v", err)
 	}

@@ -42,6 +42,16 @@ SAVEANY_LISTEN='0.0.0.0:28080' ./saveany-bot
 2. 在存储页面添加至少一个存储。
 3. 在用户页面添加你的 Telegram User ID。
 
+### 实例所有者
+
+仅所有者可执行的操作（`/update`、`/parser install`、`/purge`、`/status`）只对一个账号开放。请在“设置 → Web → 所有者 Chat ID”（`web.owner_chat_id`）中显式指定；该值必须是白名单内已启用的用户，填 `0` 表示清除。
+
+未指定时，Bot 会依次回退到此前启动时记录的所有者（`meta.owner_chat_id`，仅在该账号仍在白名单内时生效），最后回退到按创建顺序的第一个白名单用户。创建顺序只是兜底而非指定：有多个白名单账号时请显式设置所有者。启动时以及每次设置重载后都会记录解析结果与来源：
+
+```text
+INFO Instance owner resolved chat_id=-1001234567890 source=web.owner_chat_id
+```
+
 ### 进程守护
 
 {{< tabs "daemon" >}}

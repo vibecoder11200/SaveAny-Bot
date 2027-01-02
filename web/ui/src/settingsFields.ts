@@ -336,6 +336,12 @@ export const settingsGroups: SettingsGroupDef[] = [
         min: 1,
       },
       {
+        path: 'owner_chat_id',
+        label: 'settings.web.ownerChatId',
+        kind: 'number',
+        hint: 'settings.web.ownerChatIdHint',
+      },
+      {
         path: 'api_token',
         label: 'settings.web.apiToken',
         kind: 'password',

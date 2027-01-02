@@ -77,6 +77,7 @@ bot:
       error_invalid_regex: "无效的正则表达式: {{.Error}}"
       error_invalid_media_type_filter: "无效的媒体类型过滤器: {{.Error}}"
       error_invalid_msg_id_range: "无效的消息ID范围: {{.Error}}"
+      error_invalid_path: "无效的路径: {{.Error}}"
       error_invalid_id_or_username: "无效的ID或用户名: {{.Error}}"
       error_get_messages_failed: "获取消息失败: {{.Error}}"
       info_fetching_messages: "正在获取消息..."
@@ -117,6 +118,7 @@ bot:
       error_get_file_failed: "获取文件失败: {{.Error}}"
       info_fetching_file_info: "正在获取文件信息..."
       error_no_savable_files_found: "未找到可保存的文件"
+      error_not_owner: "只有 Bot 所有者可以执行此命令"
       error_parse_telegraph_path_failed: "解析 telegraph 路径失败: {{.Error}}"
       info_fetching_telegraph_page: "正在获取 telegraph 页面..."
       error_get_telegraph_page_failed: "获取 telegraph 页面失败: {{.Error}}"
@@ -149,6 +151,7 @@ bot:
       info_watch_list_header: "当前监听的聊天:\n"
       info_watch_list_filter_prefix: " (过滤器: "
       error_unwatch_chat_failed: "取消监听聊天失败: {{.Error}}"
+      error_userbot_required: "监听功能需要 UserBot。请先在设置中启用 telegram.userbot，再重新添加监听。"
       error_dir_path_invalid: "无效的目录路径: {{.Error}}"
       info_storage_lost: "<b>⚠️ 监听目标已变更</b>
 聊天 <code>{{.Chat}}</code> 的监听所指的存储已不存在, 新文件将保存到默认存储. 请重新创建该存储, 或使用 /watch 重新设置."
@@ -228,7 +231,7 @@ bot:
       help_existing_rules_prefix: "\n当前已添加的规则:\n"
       prompt_provide_storage_name: "请提供存储名称"
       error_storage_not_found: "未找到存储: {{.Storage}}"
-      info_preset_imported: "已导入 {{.Count}} 条内置分类规则到存储 {{.Storage}}"
+      info_preset_imported: "已导入 {{.Count}} 条内置分类规则到存储 {{.Storage}}，其中 {{.Skipped}} 条已存在"
     dir:
       menu_title: "存储目录"
       menu_hint: "使用 /dirs add <存储> <路径> 添加目录。"
@@ -237,6 +240,7 @@ bot:
       error_get_user_dirs_failed: "获取用户文件夹失败"
       error_get_user_failed: "获取用户失败"
       error_create_dir_failed: "创建文件夹失败"
+      error_dir_exists: "该存储下已存在此目录"
       info_create_dir_success: "文件夹添加成功"
       error_invalid_dir_id: "文件夹ID无效"
       error_delete_dir_failed: "删除文件夹失败"
@@ -376,6 +380,8 @@ bot:
       error_storage_not_readable: "存储端“{{.StorageName}}”不支持读取文件"
       error_target_not_found: "目标存储端“{{.StorageName}}”不存在或无权访问: {{.Error}}"
       info_fetching_files: "正在获取文件列表..."
+      info_skipped_files: "所选文件中有 {{.Count}} 个已不在源存储中，已跳过:
+{{.Files}}"
       error_list_files_failed: "获取文件列表失败: {{.Error}}"
       error_invalid_regex: "正则表达式无效: {{.Error}}"
       error_no_files_to_transfer: "目录中无待传输文件"
@@ -551,8 +557,10 @@ bot:
       no_local_disks: "  - 无本地存储根目录"
       unknown: "未知"
     chatid:
-      usage: "用法: /id @username"
+      usage: "用法: /id [@username | id]，省略参数时查询当前聊天"
       info: "名称: {{.Title}}
 类型: {{.Type}}
 ID: {{.ID}}"
-      error_resolve_failed: "解析用户名失败: {{.Error}}"
+      info_id: "类型: {{.Type}}
+ID: {{.ID}}"
+      error_resolve_failed: "解析聊天失败: {{.Error}}"

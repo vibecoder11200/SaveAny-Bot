@@ -2,6 +2,7 @@ package storage
 
 import (
 	"fmt"
+	"strings"
 
 	storenum "github.com/krau/SaveAny-Bot/pkg/enums/storage"
 )
@@ -17,10 +18,10 @@ type S3StorageConfig struct {
 	VirtualHost     bool   `toml:"virtual_host" mapstructure:"virtual_host" json:"virtual_host"`
 }
 
+// Validate accepts an empty endpoint (the client derives the AWS endpoint from
+// the region) and an empty region (the client defaults it to us-east-1).
+// Credentials, the bucket and the base path are required.
 func (m *S3StorageConfig) Validate() error {
-	if m.Endpoint == "" {
-		return fmt.Errorf("endpoint is required for s3 storage")
-	}
 	if m.AccessKeyID == "" || m.SecretAccessKey == "" {
 		return fmt.Errorf("access_key_id and secret_access_key are required for s3 storage")
 	}
@@ -29,6 +30,9 @@ func (m *S3StorageConfig) Validate() error {
 	}
 	if m.BasePath == "" {
 		return fmt.Errorf("base_path is required for s3 storage")
+	}
+	if strings.ContainsAny(m.Region, " \t\n") {
+		return fmt.Errorf("region must not contain whitespace")
 	}
 	return nil
 }

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/krau/SaveAny-Bot/client/bot/handlers/utils/msgelem"
 	"github.com/krau/SaveAny-Bot/common/i18n"
 	"github.com/krau/SaveAny-Bot/common/i18n/i18nk"
+	"github.com/krau/SaveAny-Bot/common/utils/dirutil"
 	"github.com/krau/SaveAny-Bot/common/utils/strutil"
 	"github.com/krau/SaveAny-Bot/config"
 	"github.com/krau/SaveAny-Bot/database"
@@ -92,6 +94,15 @@ func handleRuleCmd(ctx *ext.Context, update *ext.Update) error {
 		ruleData := args[3]
 		storageArg := args[4]
 		dirPath := args[5]
+		if err := dirutil.ValidateUserRelPath(dirPath); err != nil {
+			ctx.Reply(update, ext.ReplyTextString(i18n.T(i18nk.BotMsgCommonErrorInvalidPath, map[string]any{
+				"Error": err.Error(),
+			})), nil)
+			return dispatcher.EndGroups
+		}
+		if sanitized, err := dirutil.SanitizeRelDirPath(dirPath); err == nil {
+			dirPath = sanitized
+		}
 		storageID, err := resolveRuleStorage(user.ChatID, storageArg)
 		if err != nil {
 			ctx.Reply(update, ext.ReplyTextString(i18n.T(i18nk.BotMsgRuleErrorStorageNotFound, map[string]any{
@@ -131,28 +142,27 @@ func handleRuleCmd(ctx *ext.Context, update *ext.Update) error {
 		if len(args) >= 4 {
 			basePath = args[3]
 		}
-		presets := rule.PresetCategories(basePath)
-		imported := 0
-		for _, p := range presets {
-			rd := &database.Rule{
-				Type:      rule.FileNameRegex.String(),
-				Content:   p.Regex,
-				StorageID: storageID,
-				DirPath:   p.Dir,
-				UserID:    user.ID,
-			}
-			if err := database.CreateRule(ctx, rd); err != nil {
-				logger.Errorf("failed to create preset rule %s: %s", p.Name, err)
-				continue
-			}
-			imported++
+		if err := dirutil.ValidateUserRelPath(basePath); err != nil {
+			ctx.Reply(update, ext.ReplyTextString(i18n.T(i18nk.BotMsgCommonErrorInvalidPath, map[string]any{
+				"Error": err.Error(),
+			})), nil)
+			return dispatcher.EndGroups
 		}
-		if imported == 0 {
-			ctx.Reply(update, ext.ReplyTextString(i18n.T(i18nk.BotMsgRuleErrorCreateRuleFailed, nil)), nil)
+		if sanitized, err := dirutil.SanitizeRelDirPath(basePath); err == nil {
+			basePath = sanitized
+		}
+		imported, skipped, err := importRulePresets(ctx, user.ID, storageID, basePath)
+		if err != nil {
+			logger.Errorf("failed to import preset rules: %s", err)
+			ctx.Reply(update, ext.ReplyTextString(i18n.T(i18nk.BotMsgRuleErrorCreateRuleFailed)), nil)
+			return dispatcher.EndGroups
+		}
+		if imported == 0 && skipped == 0 {
+			ctx.Reply(update, ext.ReplyTextString(i18n.T(i18nk.BotMsgRuleErrorCreateRuleFailed)), nil)
 			return dispatcher.EndGroups
 		}
 		ctx.Reply(update, ext.ReplyTextString(i18n.T(i18nk.BotMsgRuleInfoPresetImported, map[string]any{
-			"Count": imported,
+			"Count": imported, "Skipped": skipped, "Storage": storageArg,
 		})), nil)
 	case "del":
 		// /rules del <id>
@@ -177,6 +187,46 @@ func handleRuleCmd(ctx *ext.Context, update *ext.Update) error {
 		return dispatcher.EndGroups
 	}
 	return dispatcher.EndGroups
+}
+
+// importRulePresets adds the built-in classification rules the user does not
+// already have. Identity is the tuple the preset produces — type, content and
+// directory — so a second run imports nothing instead of duplicating every
+// preset.
+func importRulePresets(ctx context.Context, userID, storageID uint, basePath string) (imported, skipped int, err error) {
+	existing, err := database.GetRulesByUserID(ctx, userID)
+	if err != nil {
+		return 0, 0, err
+	}
+	type presetKey struct {
+		ruleType string
+		content  string
+		dir      string
+	}
+	seen := make(map[presetKey]struct{}, len(existing))
+	for _, r := range existing {
+		seen[presetKey{r.Type, r.Content, r.DirPath}] = struct{}{}
+	}
+	for _, preset := range rule.PresetCategories(basePath) {
+		key := presetKey{rule.FileNameRegex.String(), preset.Regex, preset.Dir}
+		if _, ok := seen[key]; ok {
+			skipped++
+			continue
+		}
+		record := &database.Rule{
+			Type:      key.ruleType,
+			Content:   key.content,
+			StorageID: storageID,
+			DirPath:   key.dir,
+			UserID:    userID,
+		}
+		if err := database.CreateRule(ctx, record); err != nil {
+			return imported, skipped, fmt.Errorf("preset %s: %w", preset.Name, err)
+		}
+		seen[key] = struct{}{}
+		imported++
+	}
+	return imported, skipped, nil
 }
 
 func ruleMenuText(user *database.User) string {

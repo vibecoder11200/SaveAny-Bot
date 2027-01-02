@@ -1,6 +1,8 @@
 package api
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -18,6 +20,7 @@ type parserFileResponse struct {
 	Directory string    `json:"directory"`
 	Size      int64     `json:"size"`
 	Modified  time.Time `json:"modified"`
+	SHA256    string    `json:"sha256"`
 }
 
 type parserListResponse struct {
@@ -55,11 +58,19 @@ func (s *server) listParsers(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				continue
 			}
+			// The digest lets the console show exactly which bytes are loaded;
+			// it is computed from the file so a hand edit cannot go unnoticed.
+			digest := ""
+			if data, readErr := os.ReadFile(filepath.Join(dir, entry.Name())); readErr == nil {
+				sum := sha256.Sum256(data)
+				digest = hex.EncodeToString(sum[:])
+			}
 			files = append(files, parserFileResponse{
 				Name:      entry.Name(),
 				Directory: dir,
 				Size:      info.Size(),
 				Modified:  info.ModTime(),
+				SHA256:    digest,
 			})
 		}
 	}
@@ -88,9 +99,10 @@ func (s *server) createParser(w http.ResponseWriter, r *http.Request) {
 		WriteFieldErrors(w, http.StatusBadRequest, "content is required", map[string]string{"content": "required"})
 		return
 	}
-	if err := parsers.AddPlugin(r.Context(), body.Content, filename); err != nil {
+	digest, err := parsers.AddPlugin(r.Context(), body.Content, filename)
+	if err != nil {
 		WriteError(w, http.StatusBadRequest, "install_failed", err.Error())
 		return
 	}
-	WriteJSON(w, http.StatusCreated, map[string]any{"name": filename})
+	WriteJSON(w, http.StatusCreated, map[string]any{"name": filename, "sha256": digest})
 }

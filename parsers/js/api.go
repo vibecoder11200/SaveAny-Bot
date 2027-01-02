@@ -4,6 +4,7 @@ package js
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,7 +18,7 @@ import (
 	"github.com/krau/SaveAny-Bot/parsers/parsers"
 )
 
-func jsRegisterParser(vm *moejs.Runtime) moejs.NativeFunc {
+func jsRegisterParser(vm *moejs.Runtime, egress *pluginEgress) moejs.NativeFunc {
 	return func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 		jsObj := moejs.Arg(args, 0)
 		if !jsObj.IsObject() {
@@ -35,6 +36,7 @@ func jsRegisterParser(vm *moejs.Runtime) moejs.NativeFunc {
 		if err := vm.Unmarshal(metaValue, &metadata); err != nil {
 			return moejs.Undefined(), fmt.Errorf("failed to unmarshal metadata: %w", err)
 		}
+		egress.SetAllowHosts(metadata.AllowHosts)
 
 		if metadata.APIVersion == "" {
 			metadata.APIVersion = SupportedAPIVersion
@@ -108,13 +110,25 @@ It provides the following functions:
   - getJSON(url): performs a GET request and returns the response body parsed as JSON
   - postJSON(url, body): performs a POST request with a JSON body and returns the response body parsed as JSON
   - head(url): performs a HEAD request and returns the response headers and status code
+
+Every request is subject to the plugin egress policy: loopback, private,
+link-local (including cloud metadata), carrier-grade NAT, multicast and
+unspecified destinations are refused unless the plugin names the host in its
+metadata allowHosts. The policy is a mitigation, not a sandbox — a plugin the
+owner installs still runs with network access to every public host.
 */
-var jsGhttp = func(vm *moejs.Runtime) map[string]any {
-	client := netutil.DefaultParserHTTPClient()
+var jsGhttp = func(vm *moejs.Runtime, egress *pluginEgress) map[string]any {
+	client := netutil.EgressClient(netutil.DefaultParserHTTPClient(), egress)
+	fetch := func(url string, method func(string) (*http.Response, error)) (*http.Response, error) {
+		if err := netutil.CheckEgressURL(context.Background(), url, egress); err != nil {
+			return nil, err
+		}
+		return method(url)
+	}
 	return map[string]any{
 		"get": moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 			url := moejs.Arg(args, 0).String()
-			resp, err := client.Get(url)
+			resp, err := fetch(url, client.Get)
 			if err != nil {
 				return vm.FromGo(map[string]any{
 					"error": fmt.Sprintf("failed to fetch %s: %v", url, err),
@@ -138,7 +152,7 @@ var jsGhttp = func(vm *moejs.Runtime) map[string]any {
 		"getJSON": moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 			url := moejs.Arg(args, 0).String()
 
-			resp, err := client.Get(url)
+			resp, err := fetch(url, client.Get)
 			if err != nil {
 				return vm.FromGo(map[string]any{
 					"error": fmt.Sprintf("failed to fetch %s: %v", url, err),
@@ -169,11 +183,11 @@ var jsGhttp = func(vm *moejs.Runtime) map[string]any {
 		}),
 		"postJSON": moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 			url := moejs.Arg(args, 0).String()
-			return postJSON(vm, client, url, moejs.Arg(args, 1))
+			return postJSON(vm, client, egress, url, moejs.Arg(args, 1))
 		}),
 		"head": moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 			url := moejs.Arg(args, 0).String()
-			resp, err := client.Head(url)
+			resp, err := fetch(url, client.Head)
 			if err != nil {
 				return vm.FromGo(map[string]any{
 					"error": fmt.Sprintf("failed to fetch %s: %v", url, err),
@@ -192,7 +206,12 @@ var jsGhttp = func(vm *moejs.Runtime) map[string]any {
 	}
 }
 
-func postJSON(vm *moejs.Runtime, client *http.Client, url string, bodyValue moejs.Value) (moejs.Value, error) {
+func postJSON(vm *moejs.Runtime, client *http.Client, egress *pluginEgress, url string, bodyValue moejs.Value) (moejs.Value, error) {
+	if err := netutil.CheckEgressURL(context.Background(), url, egress); err != nil {
+		return vm.FromGo(map[string]any{
+			"error": fmt.Sprintf("failed to fetch %s: %v", url, err),
+		})
+	}
 	var body io.Reader
 	if !bodyValue.IsUndefined() && !bodyValue.IsNull() {
 		bodyGo, err := vm.ToGo(bodyValue)

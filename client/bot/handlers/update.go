@@ -20,6 +20,9 @@ import (
 )
 
 func handleUpdateCmd(ctx *ext.Context, u *ext.Update) error {
+	if !requireOwner(ctx, u) {
+		return dispatcher.EndGroups
+	}
 	currentV, err := semver.Parse(config.Version)
 	if err != nil {
 		ctx.Reply(u, ext.ReplyTextString(i18n.T(i18nk.BotMsgUpdateErrorVersionVarInvalid, map[string]any{
@@ -100,6 +103,11 @@ func handleUpdateCmd(ctx *ext.Context, u *ext.Update) error {
 }
 
 func handleUpdateCallback(ctx *ext.Context, u *ext.Update) error {
+	// Replacing the binary and restarting the process is owner-only; the
+	// callback carries no authorization of its own.
+	if !requireOwner(ctx, u) {
+		return dispatcher.EndGroups
+	}
 	currentV, err := semver.Parse(config.Version)
 	if err != nil {
 		ctx.AnswerCallback(msgelem.AlertCallbackAnswer(u.CallbackQuery.GetQueryID(), i18n.T(i18nk.BotMsgUpdateErrorVersionVarInvalid, map[string]any{

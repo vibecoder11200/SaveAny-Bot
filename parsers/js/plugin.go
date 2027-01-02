@@ -16,6 +16,10 @@ type PluginMeta struct {
 	APIVersion  string `json:"apiVersion,omitempty"`
 	Description string `json:"description"`
 	Author      string `json:"author"`
+	// AllowHosts lists the hosts this plugin may reach when they resolve to a
+	// non-public address, such as a private media server. Every other
+	// non-public destination is refused by the ghttp egress policy.
+	AllowHosts []string `json:"allowHosts,omitempty"`
 }
 
 type ParserMethod uint

@@ -1,6 +1,17 @@
 package database
 
-import "context"
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"gorm.io/gorm"
+)
+
+// ErrDirExists is returned when the user already stored the same path for the
+// same storage. The unique index (user_id, storage_id, path) is the authority;
+// the sentinel lets callers report a duplicate instead of a generic failure.
+var ErrDirExists = errors.New("directory already exists")
 
 func CreateDirForUser(ctx context.Context, userID, storageID uint, path string) error {
 	dir := Dir{
@@ -8,7 +19,23 @@ func CreateDirForUser(ctx context.Context, userID, storageID uint, path string) 
 		StorageID: storageID,
 		Path:      path,
 	}
-	return db.WithContext(ctx).Create(&dir).Error
+	err := db.WithContext(ctx).Create(&dir).Error
+	if err != nil && isDuplicateKey(err) {
+		return ErrDirExists
+	}
+	return err
+}
+
+// isDuplicateKey reports whether err is a unique-constraint violation. GORM
+// translates it for drivers that declare the capability; SQLite reports the
+// violation as a message, so both forms are recognized.
+func isDuplicateKey(err error) bool {
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return true
+	}
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "unique constraint failed") ||
+		strings.Contains(message, "duplicate key")
 }
 
 func GetDirByID(ctx context.Context, id uint) (*Dir, error) {

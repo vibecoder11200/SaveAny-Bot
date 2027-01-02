@@ -4,6 +4,8 @@ package js
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -15,6 +17,7 @@ import (
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
 	"github.com/charmbracelet/log"
+	"github.com/krau/SaveAny-Bot/common/utils/netutil"
 	"github.com/krau/SaveAny-Bot/config"
 	"github.com/krau/SaveAny-Bot/pkg/parser"
 )
@@ -173,6 +176,7 @@ func LoadPlugins(ctx context.Context, dir string) error {
 			log.Warnf("Failed to read plugin file %s: %v", e.Name(), err)
 			continue
 		}
+		recordPluginDigest(scriptPath, code)
 
 		logger := log.FromContext(ctx).WithPrefix(fmt.Sprintf("[plugin|parser]/%s", e.Name()))
 		script, err := moejs.CompileScript(e.Name(), string(code))
@@ -197,7 +201,33 @@ var (
 	pluginNameMu sync.Map
 )
 
-func AddPlugin(ctx context.Context, code string, name string) error {
+// digestFileSuffix names the file that records a plugin's SHA-256 next to the
+// plugin it describes.
+const digestFileSuffix = ".sha256"
+
+// recordPluginDigest writes the SHA-256 of a plugin beside it and returns the
+// digest. A recorded value that no longer matches the file means the plugin was
+// edited outside the bot; the new digest is stored and the mismatch logged so
+// the change is visible rather than silent.
+func recordPluginDigest(pluginPath string, code []byte) string {
+	sum := sha256.Sum256(code)
+	digest := hex.EncodeToString(sum[:])
+	digestPath := pluginPath + digestFileSuffix
+	if previous, err := os.ReadFile(digestPath); err == nil {
+		if recorded := strings.TrimSpace(string(previous)); recorded != "" && recorded != digest {
+			log.Warn("Parser plugin content does not match its recorded digest",
+				"path", pluginPath, "recorded", recorded, "actual", digest)
+		}
+	}
+	if err := os.WriteFile(digestPath, []byte(digest+"\n"), 0o644); err != nil {
+		log.Warn("Failed to persist parser plugin digest", "path", pluginPath, "error", err)
+	}
+	return digest
+}
+
+// AddPlugin compiles and installs a parser plugin supplied as source text and
+// returns the SHA-256 of the installed bytes.
+func AddPlugin(ctx context.Context, code string, name string) (string, error) {
 	value, _ := pluginNameMu.LoadOrStore(name, &sync.Mutex{})
 	mu := value.(*sync.Mutex)
 	mu.Lock()
@@ -206,18 +236,18 @@ func AddPlugin(ctx context.Context, code string, name string) error {
 	return addPlugin(ctx, code, name)
 }
 
-func addPlugin(ctx context.Context, code string, name string) error {
+func addPlugin(ctx context.Context, code string, name string) (string, error) {
 	logger := log.FromContext(ctx).WithPrefix(fmt.Sprintf("[plugin|parser]/%s", name))
 	script, err := moejs.CompileScript(name, code)
 	if err != nil {
-		return fmt.Errorf("error compiling plugin %s: %w", name, err)
+		return "", fmt.Errorf("error compiling plugin %s: %w", name, err)
 	}
 	vm := moejs.NewRuntime(moejs.Options{})
 	if err := installPluginGlobals(vm, logger); err != nil {
-		return fmt.Errorf("error initializing plugin %s: %w", name, err)
+		return "", fmt.Errorf("error initializing plugin %s: %w", name, err)
 	}
 	if _, err := vm.RunScript(script); err != nil {
-		return fmt.Errorf("error loading plugin %s: %w", name, err)
+		return "", fmt.Errorf("error loading plugin %s: %w", name, err)
 	}
 	dir := "plugins"
 	configuredDirs := config.C().Parser.PluginDirs
@@ -226,29 +256,55 @@ func addPlugin(ctx context.Context, code string, name string) error {
 	}
 	fileName := filepath.Base(name)
 	if fileName == "" || fileName == "." || fileName == ".." {
-		return fmt.Errorf("invalid plugin name %q", name)
+		return "", fmt.Errorf("invalid plugin name %q", name)
 	}
+	sum := sha256.Sum256([]byte(code))
+	digest := hex.EncodeToString(sum[:])
 	if err := os.MkdirAll(dir, 0755); err == nil {
 		pluginPath := filepath.Join(dir, fileName)
 		if err := os.WriteFile(pluginPath, []byte(code), 0644); err != nil {
 			logger.Warn("Failed to save plugin file: " + err.Error())
+		} else {
+			digest = recordPluginDigest(pluginPath, []byte(code))
 		}
 	}
-	return nil
+	logger.Info("Parser plugin installed", "name", fileName, "sha256", digest)
+	return digest, nil
 }
 
 func installPluginGlobals(vm *moejs.Runtime, logger *log.Logger) error {
-	if err := vm.SetGlobal("registerParser", jsRegisterParser(vm)); err != nil {
+	egress := new(pluginEgress)
+	if err := vm.SetGlobal("registerParser", jsRegisterParser(vm, egress)); err != nil {
 		return err
 	}
 	if err := vm.SetGlobal("console", jsConsole(logger)); err != nil {
 		return err
 	}
-	if err := vm.SetGlobal("ghttp", jsGhttp(vm)); err != nil {
+	if err := vm.SetGlobal("ghttp", jsGhttp(vm, egress)); err != nil {
 		return err
 	}
 	if err := vm.SetGlobal("playwright", jsPlaywright(vm, logger)); err != nil {
 		return err
 	}
 	return nil
+}
+
+// pluginEgress is the destination policy of one plugin VM. registerParser
+// stores the allowlist declared in the plugin's metadata; until it does, no
+// host may reach a non-public address.
+type pluginEgress struct {
+	mu    sync.RWMutex
+	hosts []string
+}
+
+func (p *pluginEgress) SetAllowHosts(hosts []string) {
+	p.mu.Lock()
+	p.hosts = append([]string(nil), hosts...)
+	p.mu.Unlock()
+}
+
+func (p *pluginEgress) AllowsHost(host string) bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return netutil.HostAllowed(host, p.hosts)
 }

@@ -42,6 +42,16 @@ The generated admin password remains available for password login; set `SAVEANY_
 2. Add at least one storage on the Storages page.
 3. Add your Telegram user ID on the Users page.
 
+### Instance owner
+
+Owner-only actions — `/update`, `/parser install`, `/purge` and `/status` — run as exactly one account. Designate it explicitly under **Settings → Web → Owner chat ID** (`web.owner_chat_id`). The value must be an enabled whitelisted user; `0` clears it.
+
+When the setting is empty the bot falls back to the owner it captured on an earlier start (`meta.owner_chat_id`, honored only while that account is still whitelisted), and finally to the first whitelisted user by creation order. Creation order is a fallback, not a designation: on an instance with several whitelisted accounts, set the owner explicitly. The resolved account and its source are logged at startup and after every settings reload:
+
+```text
+INFO Instance owner resolved chat_id=-1001234567890 source=web.owner_chat_id
+```
+
 ### Process supervision
 
 {{< tabs "daemon" >}}

@@ -53,13 +53,15 @@ upload_response_header_timeout = 0 # 上传请求体发送完成后等待响应�
 
 ```text
 endpoint = "https://s3.example.com" # S3 的端点, 默认为 aws S3 的端点
-region = "us-east-1" # S3 的区域
+region = "us-east-1" # S3 的区域, 留空时使用 us-east-1
 access_key_id = "your_access_key_id" # S3 的访问密钥 ID
 secret_access_key = "your_secret_access_key" # S3 的秘密访问密钥
 bucket_name = "your_bucket_name" # S3 的存储桶名称
 base_path = "/path/to/s3" # S3 中的基础路径, 所有文件将存储在此路径下
 virtual_host = false # 使用虚拟主机风格的 URL, 默认为 false
 ```
+
+`region` 会原样参与每个请求的签名，因此留空时会被替换为 `us-east-1`，而不会以空值签名。`endpoint` 留空时按区域推导 AWS 端点（`us-east-1` 为 `https://s3.amazonaws.com`，其他区域为 `https://s3.<region>.amazonaws.com`）。
 
 虚拟主机风格的 URL 示例:
 

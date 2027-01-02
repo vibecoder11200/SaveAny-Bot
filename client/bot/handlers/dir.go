@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/krau/SaveAny-Bot/client/bot/handlers/utils/msgelem"
 	"github.com/krau/SaveAny-Bot/common/i18n"
 	"github.com/krau/SaveAny-Bot/common/i18n/i18nk"
+	"github.com/krau/SaveAny-Bot/common/utils/dirutil"
 	"github.com/krau/SaveAny-Bot/common/utils/strutil"
 	"github.com/krau/SaveAny-Bot/common/utils/tgutil"
 	"github.com/krau/SaveAny-Bot/config"
@@ -56,8 +58,25 @@ func handleDirCmd(ctx *ext.Context, update *ext.Update) error {
 			return dispatcher.EndGroups
 		}
 
-		if err := database.CreateDirForUser(ctx, user.ID, storage.ID(selectedStorage), args[3]); err != nil {
+		// A path with ".." is refused, never rewritten: the stored value must
+		// mean the directory the user named.
+		if err := dirutil.ValidateUserRelPath(args[3]); err != nil {
+			ctx.Reply(update, ext.ReplyTextString(i18n.T(i18nk.BotMsgCommonErrorInvalidPath, map[string]any{
+				"Error": err.Error(),
+			})), nil)
+			return dispatcher.EndGroups
+		}
+		dirPath := args[3]
+		if sanitized, err := dirutil.SanitizeRelDirPath(dirPath); err == nil {
+			dirPath = sanitized
+		}
+
+		if err := database.CreateDirForUser(ctx, user.ID, storage.ID(selectedStorage), dirPath); err != nil {
 			logger.Errorf("Failed to create directory: %s", err)
+			if errors.Is(err, database.ErrDirExists) {
+				ctx.Reply(update, ext.ReplyTextString(i18n.T(i18nk.BotMsgDirErrorDirExists)), nil)
+				return dispatcher.EndGroups
+			}
 			ctx.Reply(update, ext.ReplyTextString(i18n.T(i18nk.BotMsgDirErrorCreateDirFailed)), nil)
 			return dispatcher.EndGroups
 		}

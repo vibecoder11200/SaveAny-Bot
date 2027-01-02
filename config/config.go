@@ -67,6 +67,11 @@ type webConfig struct {
 	APIToken        string `toml:"api_token" mapstructure:"api_token" json:"api_token"`
 	SecureCookie    bool   `toml:"secure_cookie" mapstructure:"secure_cookie" json:"secure_cookie"`
 	MaxUploadSizeMB int64  `toml:"max_upload_size_mb" mapstructure:"max_upload_size_mb" json:"max_upload_size_mb"`
+	// OwnerChatID designates the instance owner explicitly. The value must be
+	// the chat id of an enabled whitelisted user, or 0 to keep the legacy
+	// resolution (a previously captured owner, then the first whitelisted
+	// user by creation order).
+	OwnerChatID int64 `toml:"owner_chat_id" mapstructure:"owner_chat_id" json:"owner_chat_id"`
 }
 
 const (
@@ -149,6 +154,7 @@ func DefaultsMap(dataDir string) map[string]any {
 		"web.api_token":          "",
 		"web.secure_cookie":      false,
 		"web.max_upload_size_mb": DefaultMaxUploadSizeMB,
+		"web.owner_chat_id":      int64(0),
 
 		"ytdlp.recode":             "mp4",
 		"ytdlp.path":               "",

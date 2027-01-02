@@ -38,6 +38,8 @@ const (
 	multipartThreshold   = 64 << 20
 	multipartPartSize    = 16 << 20
 	minMultipartPartSize = 5 << 20
+	// defaultRegion is used when the storage config leaves the region empty.
+	defaultRegion = "us-east-1"
 )
 
 type initiateMultipartUploadResult struct {
@@ -78,9 +80,14 @@ func (c *Config) ApplyDefaults() {
 			}
 		}
 	}
+	// SigV4 signs with the region verbatim, so an empty value must resolve to
+	// a real one before the endpoint is derived from it.
+	if strings.TrimSpace(c.Region) == "" {
+		c.Region = defaultRegion
+	}
 	if c.Endpoint == "" {
 		switch c.Region {
-		case "us-east-1", "":
+		case "us-east-1":
 			c.Endpoint = "https://s3.amazonaws.com"
 		default:
 			c.Endpoint = fmt.Sprintf("https://s3.%s.amazonaws.com", c.Region)

@@ -53,13 +53,15 @@ Write-through WebDAV/Alist backends may receive the request body and continue up
 
 ```text
 endpoint = "https://s3.example.com" # Endpoint for S3, defaults to AWS S3 endpoint if not set
-region = "us-east-1" # Region for S3
+region = "us-east-1" # Region for S3, defaults to us-east-1 if not set
 access_key_id = "your_access_key_id" # Access key ID for S3
 secret_access_key = "your_secret_access_key" # Secret access key for S3
 bucket_name = "your_bucket_name" # Bucket name for S3
 base_path = "/path/to/s3" # Base path in S3, all files will be stored under this path
 virtual_host = false # Use virtual-host style URL, default is false
 ```
+
+`region` is signed verbatim in every request, so an empty value is replaced by `us-east-1` rather than sent empty. Leaving `endpoint` empty derives the AWS endpoint from the region (`https://s3.amazonaws.com` for `us-east-1`, `https://s3.<region>.amazonaws.com` otherwise).
 
 Example of virtual-host-style URL:
 

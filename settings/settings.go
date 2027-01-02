@@ -251,6 +251,14 @@ func Load(ctx context.Context, dataDir string) (config.Config, error) {
 			StorageFilterMode: u.StorageFilterMode.Normalize(),
 		})
 	}
+	// An explicit owner must name an enabled user. A whitelist change can
+	// invalidate a stored value long after it was written, so ignore it here
+	// (the legacy owner resolution then applies) instead of failing the boot.
+	if cfg.Web.OwnerChatID != 0 && !isEnabledUser(cfg.Users, cfg.Web.OwnerChatID) {
+		log.Error("web.owner_chat_id is not an enabled whitelisted user, ignoring it",
+			"chat_id", cfg.Web.OwnerChatID)
+		cfg.Web.OwnerChatID = 0
+	}
 
 	records, err := database.ListStorageRecords(ctx)
 	if err != nil {
@@ -533,6 +541,9 @@ func validateGroup(cfg *config.Config, group string) error {
 		if cfg.Web.MaxUploadSizeMB < 1 {
 			return errors.New("max_upload_size_mb must be at least 1")
 		}
+		if cfg.Web.OwnerChatID != 0 && !isEnabledUser(cfg.Users, cfg.Web.OwnerChatID) {
+			return errors.New("owner_chat_id must be 0 or the chat id of an enabled whitelisted user")
+		}
 	case GroupTelegram:
 		if cfg.Telegram.AppID < 0 {
 			return errors.New("app_id must be non-negative")
@@ -553,12 +564,24 @@ func (s *Service) reloadConfigLocked(ctx context.Context) error {
 		cfg.Web.Listen = s.listenOverride
 	}
 	config.Set(cfg)
+	invalidateOwnerCache()
+	LogOwner(ctx)
 	i18n.Init(cfg.Lang)
 	if level, err := log.ParseLevel(strings.TrimSpace(cfg.Log.Level)); err == nil {
 		log.SetLevel(level)
 	}
 	parsers.Configure()
 	return nil
+}
+
+// isEnabledUser reports whether chatID names an enabled whitelisted user.
+func isEnabledUser(users []config.UserConfig, chatID int64) bool {
+	for _, u := range users {
+		if u.Enabled && u.ID == chatID {
+			return true
+		}
+	}
+	return false
 }
 
 func restartRequired(oldCfg, newCfg config.Config) []string {

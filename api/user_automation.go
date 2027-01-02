@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/krau/SaveAny-Bot/common/utils/dirutil"
 	"github.com/krau/SaveAny-Bot/database"
 	"github.com/krau/SaveAny-Bot/pkg/rule"
 )
@@ -100,6 +101,15 @@ func (s *server) createUserDir(w http.ResponseWriter, r *http.Request) {
 			"path":       "required",
 		})
 		return
+	}
+	// A stored path is used verbatim by every backend, so a traversal segment
+	// is refused here rather than silently rewritten.
+	if err := dirutil.ValidateUserRelPath(body.Path); err != nil {
+		WriteFieldErrors(w, http.StatusBadRequest, err.Error(), map[string]string{"path": err.Error()})
+		return
+	}
+	if sanitized, err := dirutil.SanitizeRelDirPath(body.Path); err == nil {
+		body.Path = sanitized
 	}
 	if _, err := database.GetStorageRecord(r.Context(), body.StorageID); err != nil {
 		WriteFieldErrors(w, http.StatusBadRequest, "unknown storage", map[string]string{"storage_id": "unknown storage"})
@@ -250,6 +260,14 @@ func (s *server) createUserRule(w http.ResponseWriter, r *http.Request) {
 	if err := validateRuleContent(ruleType, body.Content); err != nil {
 		WriteFieldErrors(w, http.StatusBadRequest, err.Error(), map[string]string{"content": err.Error()})
 		return
+	}
+	body.DirPath = strings.TrimSpace(body.DirPath)
+	if err := dirutil.ValidateUserRelPath(body.DirPath); err != nil {
+		WriteFieldErrors(w, http.StatusBadRequest, err.Error(), map[string]string{"dir_path": err.Error()})
+		return
+	}
+	if sanitized, err := dirutil.SanitizeRelDirPath(body.DirPath); err == nil {
+		body.DirPath = sanitized
 	}
 	if body.StorageID != 0 {
 		if _, err := database.GetStorageRecord(r.Context(), body.StorageID); err != nil {
