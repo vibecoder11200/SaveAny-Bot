@@ -171,23 +171,55 @@ This feature requires the yt-dlp command-line tool installed on your system.
 &lt;li>&lt;strong>Filename template&lt;/strong> — view the current template and the &lt;code>/template&lt;/code> usage&lt;/li>
 &lt;li>&lt;strong>Merge forwards&lt;/strong> — combine consecutive media sent or forwarded within the media group timeout into a single batch and save them into one new subdirectory (off by default)&lt;/li>
 &lt;/ul>
-&lt;p>Settings are stored per user and apply to all of that user&amp;rsquo;s subsequent save/transfer tasks.&lt;/p></description></item><item><title>HTTP API</title><link>https://sabot.unv.app/en/usage/api/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://sabot.unv.app/en/usage/api/</guid><description>&lt;h1 id="http-api">
- HTTP API
- &lt;a class="anchor" href="#http-api">#&lt;/a>
-&lt;/h1>
-&lt;p>SaveAny-Bot provides an HTTP API that allows you to programmatically create download/transfer tasks, query task status, cancel tasks, and more — without going through Telegram.&lt;/p>
-&lt;h2 id="enabling-the-api">
- Enabling the API
- &lt;a class="anchor" href="#enabling-the-api">#&lt;/a>
-&lt;/h2>
-&lt;p>The API shares the web console listener and port; there is nothing separate to enable. The web console listens on &lt;code>127.0.0.1:28080&lt;/code> by default. Set an access token under &lt;strong>Settings → Web&lt;/strong>:&lt;/p>
-&lt;ul>
-&lt;li>&lt;code>Access token&lt;/code>: used for direct Web UI access through &lt;code>/?token=...&lt;/code> and with &lt;code>Authorization: Bearer &amp;lt;token&amp;gt;&lt;/code> for the API.&lt;/li>
-&lt;li>&lt;code>Web listen address&lt;/code>: shared by the console and API; use &lt;code>0.0.0.0:28080&lt;/code> when it must be reachable from other hosts.&lt;/li>
-&lt;/ul>
-&lt;p>All endpoints live under &lt;code>/api/v1&lt;/code>.&lt;/p></description></item><item><title>CLI Subcommands</title><link>https://sabot.unv.app/en/usage/cli/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://sabot.unv.app/en/usage/cli/</guid><description>&lt;h1 id="cli-subcommands">
+&lt;p>Settings are stored per user and apply to all of that user&amp;rsquo;s subsequent save/transfer tasks.&lt;/p></description></item><item><title>CLI Subcommands</title><link>https://sabot.unv.app/en/usage/cli/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://sabot.unv.app/en/usage/cli/</guid><description>&lt;h1 id="cli-subcommands">
  CLI Subcommands
  &lt;a class="anchor" href="#cli-subcommands">#&lt;/a>
 &lt;/h1>
 &lt;p>Besides running the Telegram bot with &lt;code>./saveany-bot&lt;/code> (no subcommand), the binary exposes two helper subcommands for moving local files into a storage backend: &lt;code>upload&lt;/code> (one-shot) and &lt;code>watch&lt;/code> (continuous).&lt;/p>
-&lt;p>These subcommands load the same database settings as the bot, initialize the database and caches, then perform their task. They do &lt;strong>not&lt;/strong> start the Telegram bot itself, although storages of type &lt;code>telegram&lt;/code> will spin up the bot client just for the upload.&lt;/p></description></item></channel></rss>
+&lt;p>These subcommands load the same database settings as the bot, initialize the database and caches, then perform their task. They do &lt;strong>not&lt;/strong> start the Telegram bot itself, although storages of type &lt;code>telegram&lt;/code> will spin up the bot client just for the upload.&lt;/p></description></item><item><title>HTTP API</title><link>https://sabot.unv.app/en/usage/api/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://sabot.unv.app/en/usage/api/</guid><description>&lt;h1 id="http-api">
+ HTTP API
+ &lt;a class="anchor" href="#http-api">#&lt;/a>
+&lt;/h1>
+&lt;p>Everything the web console does goes through this JSON API, so anything the
+console can do can be scripted. Requests and responses are JSON; the only
+non-JSON response is the redirect that &lt;code>GET /api/v1/auth/token&lt;/code> issues after it
+opens a session. The API lives under &lt;code>/api/v1&lt;/code> on the same listener as the
+console.&lt;/p>
+&lt;h2 id="authentication">
+ Authentication
+ &lt;a class="anchor" href="#authentication">#&lt;/a>
+&lt;/h2>
+&lt;p>Two credentials are accepted:&lt;/p>
+&lt;ul>
+&lt;li>&lt;strong>Bearer token.&lt;/strong> Send &lt;code>Authorization: Bearer &amp;lt;token&amp;gt;&lt;/code>. The token is
+&lt;code>web.api_token&lt;/code> when it is set, otherwise the random token printed at boot and
+shown in &lt;strong>Settings → Web&lt;/strong>.&lt;/li>
+&lt;li>&lt;strong>Session cookie.&lt;/strong> &lt;code>POST /api/v1/auth/login&lt;/code> with the password sets an
+&lt;code>HttpOnly&lt;/code> session cookie. Every write from a cookie session must repeat the
+CSRF token from &lt;code>GET /api/v1/auth/me&lt;/code> in the &lt;code>X-CSRF-Token&lt;/code> header; a missing
+or wrong value answers &lt;code>403 csrf_failed&lt;/code>. Bearer requests need no CSRF header.&lt;/li>
+&lt;/ul>
+&lt;p>&lt;code>GET /health&lt;/code>, &lt;code>GET /api/v1/auth/token&lt;/code> and &lt;code>POST /api/v1/auth/login&lt;/code> are the
+only public routes. Everything else answers &lt;code>401 unauthorized&lt;/code> without a
+credential.&lt;/p></description></item><item><title>Operations Commands</title><link>https://sabot.unv.app/en/usage/ops/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://sabot.unv.app/en/usage/ops/</guid><description>&lt;h1 id="operations-commands">
+ Operations commands
+ &lt;a class="anchor" href="#operations-commands">#&lt;/a>
+&lt;/h1>
+&lt;p>Four commands cover the day-to-day work of running the bot: finding out what it
+has saved, what state it is in, which chat an ID refers to, and resetting the
+bookkeeping after files were removed by hand. All four are read-only except
+&lt;code>/purge&lt;/code>, and &lt;code>/purge&lt;/code> and &lt;code>/status&lt;/code> are limited to the instance owner.&lt;/p>
+&lt;h2 id="history">
+ /history
+ &lt;a class="anchor" href="#history">#&lt;/a>
+&lt;/h2>
+&lt;p>&lt;code>/history&lt;/code> lists what you saved and when, newest first.&lt;/p>
+&lt;div class="highlight">&lt;pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;">&lt;code class="language-text" data-lang="text">&lt;span style="display:flex;">&lt;span>/history # first page
+&lt;/span>&lt;/span>&lt;span style="display:flex;">&lt;span>/history 2 # page 2
+&lt;/span>&lt;/span>&lt;span style="display:flex;">&lt;span>/history search report # search the filenames
+&lt;/span>&lt;/span>&lt;span style="display:flex;">&lt;span>/history search report p2 # page 2 of a search
+&lt;/span>&lt;/span>&lt;span style="display:flex;">&lt;span>/history stats # totals, per storage, last 14 days
+&lt;/span>&lt;/span>&lt;/code>&lt;/pre>&lt;/div>&lt;p>Each row shows the file name, the storage it was saved to, its size, the time it
+was saved and, when the source is known, the chat and message it came from.
+The ledger is per user: every query is scoped to your own account, and the owner
+does not see another user&amp;rsquo;s history through it.&lt;/p></description></item></channel></rss>

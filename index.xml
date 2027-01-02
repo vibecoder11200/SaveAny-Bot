@@ -45,40 +45,60 @@
 
 # 在自定义基础路径 &amp;#34;downloads/sorted&amp;#34; 下导入预设规则
 /rules preset MyAlist downloads/sorted
-&lt;/code>&lt;/pre>&lt;p>此命令会为每个分类创建 &lt;code>FILENAME-REGEX&lt;/code> 规则, 将匹配的文件路由到 &lt;code>基础路径&lt;/code> 下对应的子目录:&lt;/p></description></item><item><title>监听聊天</title><link>https://sabot.unv.app/usage/watch/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://sabot.unv.app/usage/watch/</guid><description>&lt;h1 id="监听聊天">
- 监听聊天
- &lt;a class="anchor" href="#%e7%9b%91%e5%90%ac%e8%81%8a%e5%a4%a9">#&lt;/a>
+&lt;/code>&lt;/pre>&lt;p>此命令会为每个分类创建 &lt;code>FILENAME-REGEX&lt;/code> 规则, 将匹配的文件路由到 &lt;code>基础路径&lt;/code> 下对应的子目录:&lt;/p></description></item><item><title>监听会话</title><link>https://sabot.unv.app/usage/watch/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://sabot.unv.app/usage/watch/</guid><description>&lt;h1 id="监听会话">
+ 监听会话
+ &lt;a class="anchor" href="#%e7%9b%91%e5%90%ac%e4%bc%9a%e8%af%9d">#&lt;/a>
 &lt;/h1>
 &lt;blockquote class="book-hint warning">
  
-需要启用 UserBot 集成。
+此功能需要启用 UserBot 集成。
 
 &lt;/blockquote>
 
-&lt;p>可监听指定聊天中的新消息，支持按过滤器筛选并依照存储规则自动保存。&lt;/p>
-&lt;p>发送 &lt;code>/watch&lt;/code> 管理监听聊天：&lt;/p>
+&lt;p>你可以监听指定会话中的消息，并按存储规则自动保存到默认存储。也可以添加筛选条件，只保存匹配的消息。&lt;/p>
+&lt;p>发送 &lt;code>/watch&lt;/code> 管理监听：&lt;/p>
 &lt;ul>
-&lt;li>&lt;strong>添加监听&lt;/strong> — 显示添加聊天的语法&lt;/li>
-&lt;li>&lt;strong>监听列表&lt;/strong> — 列出正在监听的聊天，可逐项停止&lt;/li>
-&lt;li>&lt;strong>通知开关&lt;/strong> — 开关所有监听聊天的任务通知&lt;/li>
-&lt;li>&lt;strong>同步对话&lt;/strong> — 将 UserBot 的对话列表同步到 peer 缓存&lt;/li>
+&lt;li>&lt;strong>添加监听&lt;/strong> — 显示添加会话的语法&lt;/li>
+&lt;li>&lt;strong>已监听会话&lt;/strong> — 列出已监听的会话，并可逐个停止&lt;/li>
+&lt;li>&lt;strong>通知&lt;/strong> — 为所有监听会话切换任务通知&lt;/li>
+&lt;li>&lt;strong>同步 Peer&lt;/strong> — 把 Userbot 的会话列表导入 Peer 缓存&lt;/li>
 &lt;/ul>
-&lt;p>开始监听：&lt;/p>
-&lt;pre tabindex="0">&lt;code>/watch &amp;lt;聊天ID/用户名&amp;gt; [过滤器]
-&lt;/code>&lt;/pre>&lt;p>停止监听：在 &lt;code>/watch&lt;/code> 的“监听列表”中点击对应聊天即可停止。&lt;/p>
-&lt;p>过滤器类型:&lt;/p>
-&lt;h2 id="msgre">
- msgre
- &lt;a class="anchor" href="#msgre">#&lt;/a>
+&lt;p>开始监听一个会话：&lt;/p>
+&lt;div class="highlight">&lt;pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;">&lt;code class="language-text" data-lang="text">&lt;span style="display:flex;">&lt;span>/watch &amp;lt;chat_id/username&amp;gt; [storage:&amp;lt;name&amp;gt;] [dir:&amp;lt;path&amp;gt;] [msgre:&amp;lt;regex&amp;gt;] [mediatype:&amp;lt;types&amp;gt;]
+&lt;/span>&lt;/span>&lt;/code>&lt;/pre>&lt;/div>&lt;p>停止监听：在 &lt;code>/watch&lt;/code> 中打开 &lt;strong>已监听会话&lt;/strong>，选择该会话即可。&lt;/p>
+&lt;h2 id="参数">
+ 参数
+ &lt;a class="anchor" href="#%e5%8f%82%e6%95%b0">#&lt;/a>
 &lt;/h2>
-&lt;p>按消息文本正则匹配，例如：&lt;/p>
-&lt;pre tabindex="0">&lt;code>/watch -1002229835658 msgre:.*hello.*
-&lt;/code>&lt;/pre>&lt;p>这会监听 ID 为 &lt;code>-1002229835658&lt;/code> 的频道，只保存文本包含 &lt;code>hello&lt;/code> 的消息。用户私聊使用正数 ID，普通群使用负数 ID，超级群和频道使用 &lt;code>-100...&lt;/code>。&lt;/p>
-&lt;h2 id="任务通知">
- 任务通知
- &lt;a class="anchor" href="#%e4%bb%bb%e5%8a%a1%e9%80%9a%e7%9f%a5">#&lt;/a>
-&lt;/h2>
-&lt;p>任务通知默认关闭。在 &lt;code>/watch&lt;/code> 中切换“通知开关”开启后，Bot 会在私聊中实时推送监听到的消息进度与保存结果。此开关按用户生效，作用于该用户的所有监听聊天。再次点击即可关闭。&lt;/p></description></item><item><title>链接下载</title><link>https://sabot.unv.app/usage/directlinks/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://sabot.unv.app/usage/directlinks/</guid><description>&lt;h1 id="链接下载">
+&lt;p>会话参数是位置参数；四个可选参数可以按任意顺序跟在其后：&lt;/p>
+&lt;div class="highlight">&lt;pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;">&lt;code class="language-text" data-lang="text">&lt;span style="display:flex;">&lt;span>/watch -1002229835658 storage:archive dir:photos mediatype:photo,video msgre:.*hello.*
+&lt;/span>&lt;/span>&lt;/code>&lt;/pre>&lt;/div>&lt;table>
+ &lt;thead>
+ &lt;tr>
+ &lt;th>参数&lt;/th>
+ &lt;th>说明&lt;/th>
+ &lt;/tr>
+ &lt;/thead>
+ &lt;tbody>
+ &lt;tr>
+ &lt;td>&lt;code>storage:&amp;lt;name&amp;gt;&lt;/code>&lt;/td>
+ &lt;td>按名称指定目标存储。创建监听时会解析为稳定的存储 ID，因此重命名存储不会让监听失效。&lt;/td>
+ &lt;/tr>
+ &lt;tr>
+ &lt;td>&lt;code>dir:&amp;lt;path&amp;gt;&lt;/code>&lt;/td>
+ &lt;td>目标存储内的目录。创建监听时清理一次，保存时再次清理。&lt;/td>
+ &lt;/tr>
+ &lt;tr>
+ &lt;td>&lt;code>msgre:&amp;lt;regex&amp;gt;&lt;/code>&lt;/td>
+ &lt;td>匹配说明文字与文件名的 Go 正则表达式。可以包含空格和冒号，遇到下一个参数结束。最长 512 字符。&lt;/td>
+ &lt;/tr>
+ &lt;tr>
+ &lt;td>&lt;code>mediatype:&amp;lt;types&amp;gt;&lt;/code>&lt;/td>
+ &lt;td>逗号分隔的媒体类型白名单：&lt;code>photo&lt;/code>、&lt;code>video&lt;/code>、&lt;code>animation&lt;/code>、&lt;code>audio&lt;/code>、&lt;code>voice&lt;/code>、&lt;code>sticker&lt;/code>、&lt;code>document&lt;/code>，以及别名 &lt;code>gif&lt;/code>、&lt;code>music&lt;/code>、&lt;code>vid&lt;/code>、&lt;code>img&lt;/code>、&lt;code>doc&lt;/code>。未知类型会被拒绝。&lt;/td>
+ &lt;/tr>
+ &lt;/tbody>
+&lt;/table>
+&lt;p>参数会替换该监听的规则层：只写 &lt;code>storage:&lt;/code> 表示保存到该存储根目录，只写 &lt;code>dir:&lt;/code> 表示仍用默认存储。不写参数时，存储规则与用户默认值照旧生效。&lt;/p></description></item><item><title>链接下载</title><link>https://sabot.unv.app/usage/directlinks/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://sabot.unv.app/usage/directlinks/</guid><description>&lt;h1 id="链接下载">
  链接下载
  &lt;a class="anchor" href="#%e9%93%be%e6%8e%a5%e4%b8%8b%e8%bd%bd">#&lt;/a>
 &lt;/h1>
@@ -190,8 +210,8 @@
 &lt;/ol>
 &lt;p>说明：&lt;/p>
 &lt;ul>
-&lt;li>源存储必须支持列举与读取&lt;/li>
-&lt;li>目标存储必须支持写入&lt;/li>
+&lt;li>源存储必须支持列举与读取：本地磁盘、Alist、WebDAV 与 Rclone 满足条件。S3 与 Telegram 存储只能作为目标，不能作为源，命令会在创建任务前拒绝。&lt;/li>
+&lt;li>目标存储必须支持写入，所有后端都满足。&lt;/li>
 &lt;li>传输过程展示实时进度，支持随时取消&lt;/li>
 &lt;/ul></description></item><item><title>转存 Telegram 之外的文件</title><link>https://sabot.unv.app/usage/parsers/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://sabot.unv.app/usage/parsers/</guid><description>&lt;h1 id="转存-telegram-之外的文件">
  转存 Telegram 之外的文件
@@ -253,77 +273,12 @@
 &lt;li>在存储页面添加至少一个存储。&lt;/li>
 &lt;li>在用户页面添加你的 Telegram User ID。&lt;/li>
 &lt;/ol>
-&lt;h3 id="进程守护">
- 进程守护
- &lt;a class="anchor" href="#%e8%bf%9b%e7%a8%8b%e5%ae%88%e6%8a%a4">#&lt;/a>
+&lt;h3 id="实例所有者">
+ 实例所有者
+ &lt;a class="anchor" href="#%e5%ae%9e%e4%be%8b%e6%89%80%e6%9c%89%e8%80%85">#&lt;/a>
 &lt;/h3>
-&lt;div class="book-tabs">
-
-
-&lt;input type="radio" class="toggle" name="tabs-daemon" id="tabs-daemon-0" checked="checked" />
-&lt;label for="tabs-daemon-0">systemd (常规 Linux)&lt;/label>
-&lt;div class="book-tabs-content markdown-inner">
-
-创建 `/etc/systemd/system/saveany-bot.service`：
-
-```ini
-[Unit]
-Description=SaveAnyBot
-After=systemd-user-sessions.service
-
-[Service]
-Type=simple
-WorkingDirectory=/yourpath/
-ExecStart=/yourpath/saveany-bot
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-```
-
-```bash
-systemctl enable --now saveany-bot
-```
-
-&lt;/div>
-
-
-&lt;input type="radio" class="toggle" name="tabs-daemon" id="tabs-daemon-1" />
-&lt;label for="tabs-daemon-1">procd (OpenWrt)&lt;/label>
-&lt;div class="book-tabs-content markdown-inner">
-
-创建 `/etc/init.d/saveanybot`，参考 [wrt_init](https://github.com/krau/SaveAny-Bot/blob/main/docs/confs/wrt_init) 并修改工作目录与程序路径：
-
-```sh
-#!/bin/sh /etc/rc.common
-START=99
-STOP=10
-description="SaveAnyBot"
-WORKING_DIR="/mnt/mmc1-1/SaveAnyBot"
-EXEC_PATH="$WORKING_DIR/saveany-bot"
-start() { cd $WORKING_DIR &amp;&amp; $EXEC_PATH &amp; }
-stop() { killall saveany-bot; }
-```
-
-```bash
-chmod +x /etc/init.d/saveanybot
-ln -s /etc/init.d/saveanybot /etc/rc.d/S99saveanybot
-```
-
-&lt;/div>
-
-
-&lt;/div>
-
-&lt;h2 id="使用-docker-部署">
- 使用 Docker 部署
- &lt;a class="anchor" href="#%e4%bd%bf%e7%94%a8-docker-%e9%83%a8%e7%bd%b2">#&lt;/a>
-&lt;/h2>
-&lt;h3 id="docker-compose">
- Docker Compose
- &lt;a class="anchor" href="#docker-compose">#&lt;/a>
-&lt;/h3>
-&lt;p>下载 &lt;a href="https://github.com/krau/SaveAny-Bot/blob/main/docker-compose.yml">docker-compose.yml&lt;/a>，按需修改端口和数据目录，然后启动：&lt;/p></description></item><item><title>测试</title><link>https://sabot.unv.app/contribute/testing/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://sabot.unv.app/contribute/testing/</guid><description>&lt;h1 id="测试">
+&lt;p>仅所有者可执行的操作（&lt;code>/update&lt;/code>、&lt;code>/parser install&lt;/code>、&lt;code>/purge&lt;/code>、&lt;code>/status&lt;/code>）只对一个账号开放。请在“设置 → Web → 所有者 Chat ID”（&lt;code>web.owner_chat_id&lt;/code>）中显式指定；该值必须是白名单内已启用的用户，填 &lt;code>0&lt;/code> 表示清除。&lt;/p>
+&lt;p>未指定时，Bot 会依次回退到此前启动时记录的所有者（&lt;code>meta.owner_chat_id&lt;/code>，仅在该账号仍在白名单内时生效），最后回退到按创建顺序的第一个白名单用户。创建顺序只是兜底而非指定：有多个白名单账号时请显式设置所有者。启动时以及每次设置重载后都会记录解析结果与来源：&lt;/p></description></item><item><title>测试</title><link>https://sabot.unv.app/contribute/testing/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://sabot.unv.app/contribute/testing/</guid><description>&lt;h1 id="测试">
  测试
  &lt;a class="anchor" href="#%e6%b5%8b%e8%af%95">#&lt;/a>
 &lt;/h1>
@@ -449,8 +404,9 @@ ln -s /etc/init.d/saveanybot /etc/rc.d/S99saveanybot
  从 v0 升级
  &lt;a class="anchor" href="#%e4%bb%8e-v0-%e5%8d%87%e7%ba%a7">#&lt;/a>
 &lt;/h1>
-&lt;p>v1 使用本地 SQLite 数据库保存配置。首次启动若检测到 v0 的 &lt;code>config.toml&lt;/code>，会自动导入数据库；此后所有配置均在 Web 控制台管理。&lt;/p>
-&lt;p>v1 不迁移 Telegram 会话。旧版 &lt;code>session.db&lt;/code> 与 &lt;code>usersession.db&lt;/code> 已弃用，迁移仅导入旧版配置并写入新数据库。Bot 将使用现有 Token 重新登录，Userbot 则需在 Web 控制台重新登录。升级前请完整备份数据。&lt;/p>
+&lt;p>v1 使用本地 SQLite 数据库保存配置。首次启动若检测到 v0 的 &lt;code>config.toml&lt;/code>，会自动导入该配置；此后所有配置均在 Web 控制台管理。&lt;/p>
+&lt;p>本分支还可以迁移 v0 数据库：用 &lt;code>--fork-db&lt;/code>（或环境变量 &lt;code>SAVEANY_FORK_DB&lt;/code>）指向 v0 数据库的副本，会以单个事务导入用户、目录、规则、监听（含追平游标）、内容去重账本和 Telegram 已保存路径账本。进行中的任务与 gotgproto 会话文件无法迁移：请先清空任务队列，并准备重新登录。&lt;/p>
+&lt;p>v1 不迁移 Telegram 会话。旧版 &lt;code>session.db&lt;/code> 与 &lt;code>usersession.db&lt;/code> 由 gotgproto 创建，已不再读取。Bot 将使用当前 Token 重新登录，Userbot 则需在 Web 控制台重新登录。升级前请完整备份数据。&lt;/p>
 &lt;h2 id="1-停止并备份">
  1. 停止并备份
  &lt;a class="anchor" href="#1-%e5%81%9c%e6%ad%a2%e5%b9%b6%e5%a4%87%e4%bb%bd">#&lt;/a>
@@ -460,50 +416,11 @@ ln -s /etc/init.d/saveanybot /etc/rc.d/S99saveanybot
 &lt;/span>&lt;/span>&lt;span style="display:flex;">&lt;span>cp -a config.toml data downloads /path/to/backup/
 &lt;/span>&lt;/span>&lt;/code>&lt;/pre>&lt;/div>&lt;p>如果使用二进制部署，直接停止进程后备份相同目录即可。&lt;/p>
 &lt;p>不要同时运行 v0 和 v1，也不要让两个实例共用同一个 &lt;code>data/&lt;/code> 目录。&lt;/p>
-&lt;h2 id="2-保留数据目录">
- 2. 保留数据目录
- &lt;a class="anchor" href="#2-%e4%bf%9d%e7%95%99%e6%95%b0%e6%8d%ae%e7%9b%ae%e5%bd%95">#&lt;/a>
+&lt;h2 id="2-复制-v0-数据库副本">
+ 2. 复制 v0 数据库副本
+ &lt;a class="anchor" href="#2-%e5%a4%8d%e5%88%b6-v0-%e6%95%b0%e6%8d%ae%e5%ba%93%e5%89%af%e6%9c%ac">#&lt;/a>
 &lt;/h2>
-&lt;p>v1 不复用 v0 数据库。请保留旧文件作为备份，由 v1 创建新的 &lt;code>data/saveany.db&lt;/code>：&lt;/p>
-&lt;table>
- &lt;thead>
- &lt;tr>
- &lt;th>v0 文件&lt;/th>
- &lt;th>v1 默认路径&lt;/th>
- &lt;th>说明&lt;/th>
- &lt;/tr>
- &lt;/thead>
- &lt;tbody>
- &lt;tr>
- &lt;td>&lt;code>data/saveany.db&lt;/code>&lt;/td>
- &lt;td>不复用&lt;/td>
- &lt;td>保留作为备份；v1 创建新数据库&lt;/td>
- &lt;/tr>
- &lt;/tbody>
-&lt;/table>
-&lt;p>不要使用 &lt;code>--db-path&lt;/code> 或 &lt;code>SAVEANY_DB_PATH&lt;/code> 指向 v0 数据库（旧 schema 不兼容）。请在启动 v1 前将旧的 &lt;code>data/saveany.db&lt;/code> 移出或重命名备份，由 v1 在默认路径创建新数据库。&lt;/p></description></item><item><title>HTTP API</title><link>https://sabot.unv.app/usage/api/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://sabot.unv.app/usage/api/</guid><description>&lt;h1 id="http-api">
- HTTP API
- &lt;a class="anchor" href="#http-api">#&lt;/a>
-&lt;/h1>
-&lt;p>SaveAny-Bot 提供 HTTP API，支持通过脚本或第三方程序创建下载/转存任务、查询状态及取消任务。&lt;/p>
-&lt;h2 id="启用-api">
- 启用 API
- &lt;a class="anchor" href="#%e5%90%af%e7%94%a8-api">#&lt;/a>
-&lt;/h2>
-&lt;p>API 与 Web 控制台共用监听地址和端口，不需要单独启用。Web 控制台默认监听 &lt;code>127.0.0.1:28080&lt;/code>。在 &lt;strong>设置 → Web&lt;/strong> 中配置访问 Token：&lt;/p>
-&lt;ul>
-&lt;li>&lt;code>访问 Token&lt;/code>：用于 &lt;code>/?token=...&lt;/code> 直接登录 Web UI，也用于 API 的 &lt;code>Authorization: Bearer &amp;lt;token&amp;gt;&lt;/code>。&lt;/li>
-&lt;li>&lt;code>监听地址&lt;/code>：控制台与 API 共用；需要从其他主机访问时使用 &lt;code>0.0.0.0:28080&lt;/code>。&lt;/li>
-&lt;/ul>
-&lt;p>所有接口位于 &lt;code>/api/v1&lt;/code> 下。&lt;/p>
-&lt;h2 id="认证">
- 认证
- &lt;a class="anchor" href="#%e8%ae%a4%e8%af%81">#&lt;/a>
-&lt;/h2>
-&lt;p>在 &lt;strong>设置 → Web&lt;/strong> 中配置访问 Token，然后在请求头中携带：&lt;/p>
-&lt;pre tabindex="0">&lt;code>Authorization: Bearer &amp;lt;your-token&amp;gt;
-&lt;/code>&lt;/pre>&lt;p>未配置访问 Token 时，每次启动都会生成随机 Token，并作为 Web UI 直达地址的一部分打印到日志。该 Token 在当前进程内同样可用于 Bearer 认证。&lt;/p>
-&lt;p>也可以使用 Web 控制台登录 Cookie。使用 Cookie 的非 GET 请求还需要携带 &lt;code>X-CSRF-Token&lt;/code>。&lt;/p></description></item><item><title>命令行子命令</title><link>https://sabot.unv.app/usage/cli/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://sabot.unv.app/usage/cli/</guid><description>&lt;h1 id="命令行子命令">
+&lt;p>v1 不会在原地打开 v0 数据库。若配置的数据库路径上是一个带有 v0 表的文件，进程会拒绝启动，因为打开它就等于原地迁移掉唯一的回滚依据。请复制一份，再导入副本：&lt;/p></description></item><item><title>命令行子命令</title><link>https://sabot.unv.app/usage/cli/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://sabot.unv.app/usage/cli/</guid><description>&lt;h1 id="命令行子命令">
  命令行子命令
  &lt;a class="anchor" href="#%e5%91%bd%e4%bb%a4%e8%a1%8c%e5%ad%90%e5%91%bd%e4%bb%a4">#&lt;/a>
 &lt;/h1>
@@ -559,29 +476,156 @@ ln -s /etc/init.d/saveanybot /etc/rc.d/S99saveanybot
  &lt;code>watch&lt;/code> — 监听目录并自动上传
  &lt;a class="anchor" href="#watch--%e7%9b%91%e5%90%ac%e7%9b%ae%e5%bd%95%e5%b9%b6%e8%87%aa%e5%8a%a8%e4%b8%8a%e4%bc%a0">#&lt;/a>
 &lt;/h2>
-&lt;p>&lt;code>watch&lt;/code> 子命令持续监听一个本地目录, 将新建或修改的文件上传到存储后端, 并保留相对监听根目录的子目录结构.&lt;/p></description></item><item><title>存储端配置</title><link>https://sabot.unv.app/deployment/configuration/storages/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://sabot.unv.app/deployment/configuration/storages/</guid><description>&lt;h1 id="存储端配置">
+&lt;p>&lt;code>watch&lt;/code> 子命令持续监听一个本地目录, 将新建或修改的文件上传到存储后端, 并保留相对监听根目录的子目录结构.&lt;/p></description></item><item><title>HTTP API</title><link>https://sabot.unv.app/usage/api/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://sabot.unv.app/usage/api/</guid><description>&lt;h1 id="http-api">
+ HTTP API
+ &lt;a class="anchor" href="#http-api">#&lt;/a>
+&lt;/h1>
+&lt;p>网页控制台的所有操作都通过这套 JSON API 完成，因此控制台能做的事情都可以脚本化。请求与响应均为 JSON；唯一的例外是 &lt;code>GET /api/v1/auth/token&lt;/code> 建立会话后返回的重定向。API 与控制台监听同一端口，路径前缀为 &lt;code>/api/v1&lt;/code>。&lt;/p>
+&lt;h2 id="认证">
+ 认证
+ &lt;a class="anchor" href="#%e8%ae%a4%e8%af%81">#&lt;/a>
+&lt;/h2>
+&lt;p>接受两种凭据：&lt;/p>
+&lt;ul>
+&lt;li>&lt;strong>Bearer 令牌。&lt;/strong> 发送 &lt;code>Authorization: Bearer &amp;lt;token&amp;gt;&lt;/code>。令牌在配置了 &lt;code>web.api_token&lt;/code> 时使用该值，否则使用启动时打印并在 &lt;strong>设置 → 网页&lt;/strong> 中显示的随机令牌。&lt;/li>
+&lt;li>&lt;strong>会话 Cookie。&lt;/strong> 使用密码调用 &lt;code>POST /api/v1/auth/login&lt;/code> 会设置一个 &lt;code>HttpOnly&lt;/code> 会话 Cookie。Cookie 会话的每次写请求都必须把 &lt;code>GET /api/v1/auth/me&lt;/code> 返回的 CSRF 令牌放进 &lt;code>X-CSRF-Token&lt;/code> 头；缺失或错误会返回 &lt;code>403 csrf_failed&lt;/code>。Bearer 请求不需要 CSRF 头。&lt;/li>
+&lt;/ul>
+&lt;p>&lt;code>GET /health&lt;/code>、&lt;code>GET /api/v1/auth/token&lt;/code> 与 &lt;code>POST /api/v1/auth/login&lt;/code> 是仅有的公开路由。其余路由在没有凭据时返回 &lt;code>401 unauthorized&lt;/code>。&lt;/p>
+&lt;p>破坏性的存储接口（&lt;code>DELETE …/files&lt;/code> 与 &lt;code>POST …/files/{copy,move}&lt;/code>）还要求&lt;strong>显式配置&lt;/strong> &lt;code>web.api_token&lt;/code>：只有进程令牌时会返回 &lt;code>403 not_configured&lt;/code>。每次成功调用都会记录审计日志，包含凭据类型、存储、路径与结果。&lt;/p>
+&lt;div class="highlight">&lt;pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;">&lt;code class="language-bash" data-lang="bash">&lt;span style="display:flex;">&lt;span>curl -H &lt;span style="color:#e6db74">&amp;#34;Authorization: Bearer &lt;/span>$TOKEN&lt;span style="color:#e6db74">&amp;#34;&lt;/span> http://localhost:8080/api/v1/tasks
+&lt;/span>&lt;/span>&lt;/code>&lt;/pre>&lt;/div>&lt;div class="highlight">&lt;pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;">&lt;code class="language-bash" data-lang="bash">&lt;span style="display:flex;">&lt;span>&lt;span style="color:#75715e"># 密码登录：保留 Cookie，并在写请求中复用其 CSRF 令牌。&lt;/span>
+&lt;/span>&lt;/span>&lt;span style="display:flex;">&lt;span>curl -c cookies.txt -X POST http://localhost:8080/api/v1/auth/login &lt;span style="color:#ae81ff">\
+&lt;/span>&lt;/span>&lt;/span>&lt;span style="display:flex;">&lt;span>&lt;span style="color:#ae81ff">&lt;/span> -H &lt;span style="color:#e6db74">&amp;#39;Content-Type: application/json&amp;#39;&lt;/span> &lt;span style="color:#ae81ff">\
+&lt;/span>&lt;/span>&lt;/span>&lt;span style="display:flex;">&lt;span>&lt;span style="color:#ae81ff">&lt;/span> -d &lt;span style="color:#e6db74">&amp;#39;{&amp;#34;password&amp;#34;:&amp;#34;...&amp;#34;}&amp;#39;&lt;/span>
+&lt;/span>&lt;/span>&lt;span style="display:flex;">&lt;span>curl -b cookies.txt http://localhost:8080/api/v1/auth/me
+&lt;/span>&lt;/span>&lt;/code>&lt;/pre>&lt;/div>&lt;h2 id="错误">
+ 错误
+ &lt;a class="anchor" href="#%e9%94%99%e8%af%af">#&lt;/a>
+&lt;/h2>
+&lt;p>失败时返回 &lt;code>{&amp;quot;error&amp;quot;: &amp;quot;&amp;lt;code&amp;gt;&amp;quot;, &amp;quot;message&amp;quot;: &amp;quot;&amp;lt;detail&amp;gt;&amp;quot;}&lt;/code>，状态码见下表。校验失败时可能额外包含 &lt;code>fields&lt;/code>，用于逐字段提示。&lt;/p></description></item><item><title>运维命令</title><link>https://sabot.unv.app/usage/ops/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://sabot.unv.app/usage/ops/</guid><description>&lt;h1 id="运维命令">
+ 运维命令
+ &lt;a class="anchor" href="#%e8%bf%90%e7%bb%b4%e5%91%bd%e4%bb%a4">#&lt;/a>
+&lt;/h1>
+&lt;p>四个命令覆盖日常运维工作：查看已保存的内容、查看运行状态、解析聊天 ID，以及在手动清理后重置记录。除 &lt;code>/purge&lt;/code> 外都是只读命令，&lt;code>/purge&lt;/code> 与 &lt;code>/status&lt;/code> 仅限实例所有者使用。&lt;/p>
+&lt;h2 id="history">
+ /history
+ &lt;a class="anchor" href="#history">#&lt;/a>
+&lt;/h2>
+&lt;p>&lt;code>/history&lt;/code> 按时间倒序列出你保存过的文件。&lt;/p>
+&lt;div class="highlight">&lt;pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;">&lt;code class="language-text" data-lang="text">&lt;span style="display:flex;">&lt;span>/history # 第一页
+&lt;/span>&lt;/span>&lt;span style="display:flex;">&lt;span>/history 2 # 第二页
+&lt;/span>&lt;/span>&lt;span style="display:flex;">&lt;span>/history search report # 按文件名搜索
+&lt;/span>&lt;/span>&lt;span style="display:flex;">&lt;span>/history search report p2 # 搜索结果的第二页
+&lt;/span>&lt;/span>&lt;span style="display:flex;">&lt;span>/history stats # 总量、按存储、最近 14 天
+&lt;/span>&lt;/span>&lt;/code>&lt;/pre>&lt;/div>&lt;p>每一行显示文件名、保存到的存储、大小、保存时间；来源已知时还会显示来源聊天与消息 ID。该记录按用户隔离：每次查询都限定在你自己的账号下，所有者也无法通过它看到其他用户的历史。&lt;/p>
+&lt;p>关于内容有两点需要注意：&lt;/p>
+&lt;ul>
+&lt;li>历史只记录成功的保存。失败、被取消，或因内容已存在而跳过的文件不会新增记录。&lt;/li>
+&lt;li>&lt;code>/purge&lt;/code> 会清空某个存储的历史，因此这些行会与阻止重复保存的记录一起消失。&lt;/li>
+&lt;/ul>
+&lt;p>&lt;code>/history stats&lt;/code> 汇总同一份记录：总数量与总大小、按存储的分布，以及最近 14 天按天的统计。&lt;/p>
+&lt;h2 id="status">
+ /status
+ &lt;a class="anchor" href="#status">#&lt;/a>
+&lt;/h2>
+&lt;p>&lt;code>/status&lt;/code> 报告运行中的实例状态，仅限在 &lt;strong>设置 → 网页 → 所有者聊天 ID&lt;/strong>（&lt;code>web.owner_chat_id&lt;/code>）中配置的所有者使用；未配置所有者时该命令会拒绝执行。&lt;/p>
+&lt;div class="highlight">&lt;pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;">&lt;code class="language-text" data-lang="text">&lt;span style="display:flex;">&lt;span>/status
+&lt;/span>&lt;/span>&lt;/code>&lt;/pre>&lt;/div>&lt;p>报告包含版本与提交、是否运行在 Docker 中、运行时长、机器人 worker 数量、队列深度（排队与运行中的任务）、监听的聊天数量、下载缓存与续传状态大小、数据库大小，以及每个本地存储根目录的可用空间。&lt;/p>
+&lt;p>它读取的是进程实时状态，回答的是“现在是否繁忙”，而不是“今天发生了什么”；后者请用 &lt;code>/history&lt;/code>。&lt;/p>
+&lt;h2 id="id">
+ /id
+ &lt;a class="anchor" href="#id">#&lt;/a>
+&lt;/h2>
+&lt;p>&lt;code>/id&lt;/code> 把聊天引用解析成 &lt;code>/save&lt;/code> 与 &lt;code>/watch&lt;/code> 可接受的数字 ID。&lt;/p></description></item><item><title>存储端配置</title><link>https://sabot.unv.app/deployment/configuration/storages/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://sabot.unv.app/deployment/configuration/storages/</guid><description>&lt;h1 id="存储端配置">
  存储端配置
  &lt;a class="anchor" href="#%e5%ad%98%e5%82%a8%e7%ab%af%e9%85%8d%e7%bd%ae">#&lt;/a>
 &lt;/h1>
-&lt;p>在 Web 控制台的 &lt;strong>存储&lt;/strong> 页面添加存储时填写以下字段。&lt;/p>
+&lt;p>在 Web 控制台的 &lt;strong>存储&lt;/strong> 页面添加存储时填写以下字段。每个存储还有 &lt;code>enable&lt;/code> 开关：停用的存储会保留记录与名称，但不会被加载，因此在重新启用之前，任何命令、规则、传输或接口调用都无法使用它。&lt;/p>
 &lt;p>存储名称支持空格、中文与常用符号（最多 64 字符，不可含控制字符）。在 &lt;code>/dirs&lt;/code>、&lt;code>/transfer&lt;/code> 等命令中引用含空格的名称时需加双引号。名称可在 Web 控制台随时更改，用户默认存储、目录及规则均基于内部存储 ID 关联，不受重命名影响。&lt;/p>
-&lt;h2 id="alist">
- Alist
- &lt;a class="anchor" href="#alist">#&lt;/a>
+&lt;h2 id="冲突处理">
+ 冲突处理
+ &lt;a class="anchor" href="#%e5%86%b2%e7%aa%81%e5%a4%84%e7%90%86">#&lt;/a>
 &lt;/h2>
-&lt;p>&lt;code>type=alist&lt;/code>&lt;/p>
-&lt;p>不支持流式下载（Stream 模式）。&lt;/p>
-&lt;div class="highlight">&lt;pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;">&lt;code class="language-text" data-lang="text">&lt;span style="display:flex;">&lt;span>url = &amp;#34;https://alist.example.com&amp;#34; # Alist 的 URL
-&lt;/span>&lt;/span>&lt;span style="display:flex;">&lt;span>username = &amp;#34;your_username&amp;#34; # Alist 的用户名
-&lt;/span>&lt;/span>&lt;span style="display:flex;">&lt;span>password = &amp;#34;your_password&amp;#34; # Alist 的密码
-&lt;/span>&lt;/span>&lt;span style="display:flex;">&lt;span>base_path = &amp;#34;/path/saveanybot&amp;#34; # Alist 中的基础路径, 所有文件将存储在此路径下
-&lt;/span>&lt;/span>&lt;span style="display:flex;">&lt;span>token_exp = 3600 # Alist 访问令牌的自动刷新时间, 单位秒
-&lt;/span>&lt;/span>&lt;span style="display:flex;">&lt;span>upload_response_header_timeout = 0 # 上传请求体发送完成后等待响应头的秒数, 0 表示不限制
-&lt;/span>&lt;/span>&lt;span style="display:flex;">&lt;span>token = &amp;#34;your_token&amp;#34; 
-&lt;/span>&lt;/span>&lt;span style="display:flex;">&lt;span># Alist 的访问令牌, 可选, 如果不设置则使用用户名和密码进行身份验证. 
-&lt;/span>&lt;/span>&lt;span style="display:flex;">&lt;span># 使用 token 验证时无法自动刷新 token
-&lt;/span>&lt;/span>&lt;/code>&lt;/pre>&lt;/div>&lt;h2 id="本地磁盘">
- 本地磁盘
- &lt;a class="anchor" href="#%e6%9c%ac%e5%9c%b0%e7%a3%81%e7%9b%98">#&lt;/a>
+&lt;p>除非显式要求覆盖，保存操作不会替换已存在的文件。目标名称已被占用时，文件会以紧随其后的空闲名称保存（如 &lt;code>photo_1.jpg&lt;/code>、&lt;code>photo_2.jpg&lt;/code>），任务、元数据 sidecar 与历史记录都会写入这个实际名称。各存储端的冲突检测方式不同：本地磁盘、S3、WebDAV 与 Telegram 在写入前先占用名称（Telegram 通过保存台账），Alist 先在目标旁边上传再以不覆盖的重命名发布，Rclone 先上传到暂存名称再移动到目标位置。Alist 与 Rclone 的复查与发布在同一进程锁内完成，因此本程序的两个并发保存不会互相覆盖；若其他程序在同一时刻写入相同路径，仍可能抢先，下一次保存会选择其他名称。&lt;/p>
+&lt;h2 id="文件操作">
+ 文件操作
+ &lt;a class="anchor" href="#%e6%96%87%e4%bb%b6%e6%93%8d%e4%bd%9c">#&lt;/a>
 &lt;/h2>
-&lt;p>&lt;code>type=local&lt;/code>&lt;/p></description></item></channel></rss>
+&lt;p>每个后端只支持它真正能做的操作，接口与控制台都从运行中的实例读取该清单，而不是查表：&lt;/p>
+&lt;table>
+ &lt;thead>
+ &lt;tr>
+ &lt;th>后端&lt;/th>
+ &lt;th>Test&lt;/th>
+ &lt;th>Stat&lt;/th>
+ &lt;th>列出&lt;/th>
+ &lt;th>读取&lt;/th>
+ &lt;th>删除&lt;/th>
+ &lt;th>复制&lt;/th>
+ &lt;th>移动&lt;/th>
+ &lt;/tr>
+ &lt;/thead>
+ &lt;tbody>
+ &lt;tr>
+ &lt;td>本地磁盘&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>仅文件&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持（重命名）&lt;/td>
+ &lt;/tr>
+ &lt;tr>
+ &lt;td>Alist&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>仅文件&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;/tr>
+ &lt;tr>
+ &lt;td>WebDAV&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>仅文件&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;/tr>
+ &lt;tr>
+ &lt;td>S3&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>不支持&lt;/td>
+ &lt;td>不支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持（服务端）&lt;/td>
+ &lt;td>复制后删除&lt;/td>
+ &lt;/tr>
+ &lt;tr>
+ &lt;td>Rclone&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>&lt;code>moveto&lt;/code>&lt;/td>
+ &lt;/tr>
+ &lt;tr>
+ &lt;td>Telegram&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持（账本）&lt;/td>
+ &lt;td>支持（账本）&lt;/td>
+ &lt;td>不支持&lt;/td>
+ &lt;td>仅已映射行&lt;/td>
+ &lt;td>转发&lt;/td>
+ &lt;td>复制后删除&lt;/td>
+ &lt;/tr>
+ &lt;/tbody>
+&lt;/table>
+&lt;p>&lt;code>Test&lt;/code> 用于存储页面的连接测试。传输的源存储必须支持 &lt;code>读取&lt;/code>，因此 S3 与 Telegram 存储可以作为传输目标，却不能作为传输源，这类传输在开始前就会被拒绝。S3 也不支持列出目录：在 S3 存储上浏览目录会返回 &lt;code>not_supported&lt;/code>，保存、Stat、删除、复制与移动仍然可用。&lt;/p></description></item></channel></rss>

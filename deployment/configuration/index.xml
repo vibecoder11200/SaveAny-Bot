@@ -2,25 +2,92 @@
  存储端配置
  &lt;a class="anchor" href="#%e5%ad%98%e5%82%a8%e7%ab%af%e9%85%8d%e7%bd%ae">#&lt;/a>
 &lt;/h1>
-&lt;p>在 Web 控制台的 &lt;strong>存储&lt;/strong> 页面添加存储时填写以下字段。&lt;/p>
+&lt;p>在 Web 控制台的 &lt;strong>存储&lt;/strong> 页面添加存储时填写以下字段。每个存储还有 &lt;code>enable&lt;/code> 开关：停用的存储会保留记录与名称，但不会被加载，因此在重新启用之前，任何命令、规则、传输或接口调用都无法使用它。&lt;/p>
 &lt;p>存储名称支持空格、中文与常用符号（最多 64 字符，不可含控制字符）。在 &lt;code>/dirs&lt;/code>、&lt;code>/transfer&lt;/code> 等命令中引用含空格的名称时需加双引号。名称可在 Web 控制台随时更改，用户默认存储、目录及规则均基于内部存储 ID 关联，不受重命名影响。&lt;/p>
-&lt;h2 id="alist">
- Alist
- &lt;a class="anchor" href="#alist">#&lt;/a>
+&lt;h2 id="冲突处理">
+ 冲突处理
+ &lt;a class="anchor" href="#%e5%86%b2%e7%aa%81%e5%a4%84%e7%90%86">#&lt;/a>
 &lt;/h2>
-&lt;p>&lt;code>type=alist&lt;/code>&lt;/p>
-&lt;p>不支持流式下载（Stream 模式）。&lt;/p>
-&lt;div class="highlight">&lt;pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;">&lt;code class="language-text" data-lang="text">&lt;span style="display:flex;">&lt;span>url = &amp;#34;https://alist.example.com&amp;#34; # Alist 的 URL
-&lt;/span>&lt;/span>&lt;span style="display:flex;">&lt;span>username = &amp;#34;your_username&amp;#34; # Alist 的用户名
-&lt;/span>&lt;/span>&lt;span style="display:flex;">&lt;span>password = &amp;#34;your_password&amp;#34; # Alist 的密码
-&lt;/span>&lt;/span>&lt;span style="display:flex;">&lt;span>base_path = &amp;#34;/path/saveanybot&amp;#34; # Alist 中的基础路径, 所有文件将存储在此路径下
-&lt;/span>&lt;/span>&lt;span style="display:flex;">&lt;span>token_exp = 3600 # Alist 访问令牌的自动刷新时间, 单位秒
-&lt;/span>&lt;/span>&lt;span style="display:flex;">&lt;span>upload_response_header_timeout = 0 # 上传请求体发送完成后等待响应头的秒数, 0 表示不限制
-&lt;/span>&lt;/span>&lt;span style="display:flex;">&lt;span>token = &amp;#34;your_token&amp;#34; 
-&lt;/span>&lt;/span>&lt;span style="display:flex;">&lt;span># Alist 的访问令牌, 可选, 如果不设置则使用用户名和密码进行身份验证. 
-&lt;/span>&lt;/span>&lt;span style="display:flex;">&lt;span># 使用 token 验证时无法自动刷新 token
-&lt;/span>&lt;/span>&lt;/code>&lt;/pre>&lt;/div>&lt;h2 id="本地磁盘">
- 本地磁盘
- &lt;a class="anchor" href="#%e6%9c%ac%e5%9c%b0%e7%a3%81%e7%9b%98">#&lt;/a>
+&lt;p>除非显式要求覆盖，保存操作不会替换已存在的文件。目标名称已被占用时，文件会以紧随其后的空闲名称保存（如 &lt;code>photo_1.jpg&lt;/code>、&lt;code>photo_2.jpg&lt;/code>），任务、元数据 sidecar 与历史记录都会写入这个实际名称。各存储端的冲突检测方式不同：本地磁盘、S3、WebDAV 与 Telegram 在写入前先占用名称（Telegram 通过保存台账），Alist 先在目标旁边上传再以不覆盖的重命名发布，Rclone 先上传到暂存名称再移动到目标位置。Alist 与 Rclone 的复查与发布在同一进程锁内完成，因此本程序的两个并发保存不会互相覆盖；若其他程序在同一时刻写入相同路径，仍可能抢先，下一次保存会选择其他名称。&lt;/p>
+&lt;h2 id="文件操作">
+ 文件操作
+ &lt;a class="anchor" href="#%e6%96%87%e4%bb%b6%e6%93%8d%e4%bd%9c">#&lt;/a>
 &lt;/h2>
-&lt;p>&lt;code>type=local&lt;/code>&lt;/p></description></item></channel></rss>
+&lt;p>每个后端只支持它真正能做的操作，接口与控制台都从运行中的实例读取该清单，而不是查表：&lt;/p>
+&lt;table>
+ &lt;thead>
+ &lt;tr>
+ &lt;th>后端&lt;/th>
+ &lt;th>Test&lt;/th>
+ &lt;th>Stat&lt;/th>
+ &lt;th>列出&lt;/th>
+ &lt;th>读取&lt;/th>
+ &lt;th>删除&lt;/th>
+ &lt;th>复制&lt;/th>
+ &lt;th>移动&lt;/th>
+ &lt;/tr>
+ &lt;/thead>
+ &lt;tbody>
+ &lt;tr>
+ &lt;td>本地磁盘&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>仅文件&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持（重命名）&lt;/td>
+ &lt;/tr>
+ &lt;tr>
+ &lt;td>Alist&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>仅文件&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;/tr>
+ &lt;tr>
+ &lt;td>WebDAV&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>仅文件&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;/tr>
+ &lt;tr>
+ &lt;td>S3&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>不支持&lt;/td>
+ &lt;td>不支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持（服务端）&lt;/td>
+ &lt;td>复制后删除&lt;/td>
+ &lt;/tr>
+ &lt;tr>
+ &lt;td>Rclone&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>&lt;code>moveto&lt;/code>&lt;/td>
+ &lt;/tr>
+ &lt;tr>
+ &lt;td>Telegram&lt;/td>
+ &lt;td>支持&lt;/td>
+ &lt;td>支持（账本）&lt;/td>
+ &lt;td>支持（账本）&lt;/td>
+ &lt;td>不支持&lt;/td>
+ &lt;td>仅已映射行&lt;/td>
+ &lt;td>转发&lt;/td>
+ &lt;td>复制后删除&lt;/td>
+ &lt;/tr>
+ &lt;/tbody>
+&lt;/table>
+&lt;p>&lt;code>Test&lt;/code> 用于存储页面的连接测试。传输的源存储必须支持 &lt;code>读取&lt;/code>，因此 S3 与 Telegram 存储可以作为传输目标，却不能作为传输源，这类传输在开始前就会被拒绝。S3 也不支持列出目录：在 S3 存储上浏览目录会返回 &lt;code>not_supported&lt;/code>，保存、Stat、删除、复制与移动仍然可用。&lt;/p></description></item></channel></rss>

@@ -17,4 +17,4 @@
  &lt;a class="anchor" href="#migrate-from-v0">#&lt;/a>
 &lt;/h1>
 &lt;p>v1 stores configuration in a local SQLite database. On first startup, it imports a legacy v0 &lt;code>config.toml&lt;/code> once, then all settings are managed from the web console.&lt;/p>
-&lt;p>v1 does not migrate Telegram sessions. The v0 &lt;code>session.db&lt;/code> and &lt;code>usersession.db&lt;/code> files were created by gotgproto and are no longer read. Migration imports the legacy configuration; v1 uses a new database. The bot signs in again with the configured token, and an enabled Userbot must sign in again from the web console. Back up all existing files before upgrading.&lt;/p></description></item></channel></rss>
+&lt;p>This fork also carries the v0 database over. Pointing &lt;code>--fork-db&lt;/code> (or &lt;code>SAVEANY_FORK_DB&lt;/code>) at a copy of the v0 file imports users, directories, rules, watched chats with their catch-up cursors, the dedup ledger and the Telegram saved-path ledger in one transaction. In-flight tasks and the gotgproto session files are not portable: drain the queue first, and expect to sign in again.&lt;/p></description></item></channel></rss>

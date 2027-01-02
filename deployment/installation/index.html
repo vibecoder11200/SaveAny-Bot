@@ -1,4 +1,4 @@
-<!doctype html><html lang=zh dir=ltr><head><meta charset=UTF-8><meta name=viewport content="width=device-width,initial-scale=1"><meta name=description content='
+<!doctype html><html lang=zh dir=ltr><head><meta charset=UTF-8><meta name=viewport content="width=device-width,initial-scale=1"><meta name=description content="
   安装与更新
   #
 
@@ -16,7 +16,7 @@ Web UI available at http://127.0.0.1:28080/?token=...
 如需在其他网卡或端口访问，通过命令行指定监听地址：
 ./saveany-bot --listen 0.0.0.0:28080
 对应的环境变量为 SAVEANY_LISTEN：
-SAVEANY_LISTEN=&#39;0.0.0.0:28080&#39; ./saveany-bot
+SAVEANY_LISTEN='0.0.0.0:28080' ./saveany-bot
 自动生成的管理员密码用于首次登录，也可通过环境变量 SAVEANY_ADMIN_PASSWORD 预设。初始密码仅在首次启动时打印，登录后可在侧栏修改密码。打开日志中的直达地址后，参照指南页面完成初始化：
 
 在 Telegram 页面填写 Bot Token。
@@ -24,125 +24,57 @@ SAVEANY_LISTEN=&#39;0.0.0.0:28080&#39; ./saveany-bot
 在用户页面添加你的 Telegram User ID。
 
 
-  进程守护
+  实例所有者
   #
 
-
-
-
-
-systemd (常规 Linux)
-
-
-创建 `/etc/systemd/system/saveany-bot.service`：
-
-```ini
-[Unit]
-Description=SaveAnyBot
-After=systemd-user-sessions.service
-
-[Service]
-Type=simple
-WorkingDirectory=/yourpath/
-ExecStart=/yourpath/saveany-bot
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-```
-
-```bash
-systemctl enable --now saveany-bot
-```
-
-
-
-
-
-procd (OpenWrt)
-
-
-创建 `/etc/init.d/saveanybot`，参考 [wrt_init](https://github.com/krau/SaveAny-Bot/blob/main/docs/confs/wrt_init) 并修改工作目录与程序路径：
-
-```sh
-#!/bin/sh /etc/rc.common
-START=99
-STOP=10
-description="SaveAnyBot"
-WORKING_DIR="/mnt/mmc1-1/SaveAnyBot"
-EXEC_PATH="$WORKING_DIR/saveany-bot"
-start() { cd $WORKING_DIR && $EXEC_PATH & }
-stop() { killall saveany-bot; }
-```
-
-```bash
-chmod +x /etc/init.d/saveanybot
-ln -s /etc/init.d/saveanybot /etc/rc.d/S99saveanybot
-```
-
-
-
-
-
-
-
-  使用 Docker 部署
-  #
-
-
-  Docker Compose
-  #
-
-下载 docker-compose.yml，按需修改端口和数据目录，然后启动：'><meta name=theme-color media="(prefers-color-scheme: light)" content="#ffffff"><meta name=theme-color media="(prefers-color-scheme: dark)" content="#343a40"><meta name=color-scheme content="light dark"><meta property="og:url" content="https://sabot.unv.app/deployment/installation/"><meta property="og:site_name" content="Save Any Bot"><meta property="og:title" content="安装与更新"><meta property="og:description" content='安装与更新 # 准备空数据目录即可启动，随后在 Web 控制台完成 Bot、存储和用户配置。
+仅所有者可执行的操作（/update、/parser install、/purge、/status）只对一个账号开放。请在“设置 → Web → 所有者 Chat ID”（web.owner_chat_id）中显式指定；该值必须是白名单内已启用的用户，填 0 表示清除。
+未指定时，Bot 会依次回退到此前启动时记录的所有者（meta.owner_chat_id，仅在该账号仍在白名单内时生效），最后回退到按创建顺序的第一个白名单用户。创建顺序只是兜底而非指定：有多个白名单账号时请显式设置所有者。启动时以及每次设置重载后都会记录解析结果与来源："><meta name=theme-color media="(prefers-color-scheme: light)" content="#ffffff"><meta name=theme-color media="(prefers-color-scheme: dark)" content="#343a40"><meta name=color-scheme content="light dark"><meta property="og:url" content="https://sabot.unv.app/deployment/installation/"><meta property="og:site_name" content="Save Any Bot"><meta property="og:title" content="安装与更新"><meta property="og:description" content="安装与更新 # 准备空数据目录即可启动，随后在 Web 控制台完成 Bot、存储和用户配置。
 从预编译文件部署 # 在 Release 页面下载对应平台的二进制文件并解压：
 chmod +x saveany-bot ./saveany-bot 程序默认使用当前目录下的 data/ 保存数据库和会话。Web UI 默认监听 127.0.0.1:28080，启动时会输出带访问 Token 的直达地址：
 Web UI available at http://127.0.0.1:28080/?token=... 打开该地址即可登录。未在“设置 → Web”中指定访问 Token 时，每次启动均会重新生成。
 如需在其他网卡或端口访问，通过命令行指定监听地址：
 ./saveany-bot --listen 0.0.0.0:28080 对应的环境变量为 SAVEANY_LISTEN：
-SAVEANY_LISTEN=&#39;0.0.0.0:28080&#39; ./saveany-bot 自动生成的管理员密码用于首次登录，也可通过环境变量 SAVEANY_ADMIN_PASSWORD 预设。初始密码仅在首次启动时打印，登录后可在侧栏修改密码。打开日志中的直达地址后，参照指南页面完成初始化：
-在 Telegram 页面填写 Bot Token。 在存储页面添加至少一个存储。 在用户页面添加你的 Telegram User ID。 进程守护 # systemd (常规 Linux) 创建 `/etc/systemd/system/saveany-bot.service`： ```ini [Unit] Description=SaveAnyBot After=systemd-user-sessions.service [Service] Type=simple WorkingDirectory=/yourpath/ ExecStart=/yourpath/saveany-bot Restart=always [Install] WantedBy=multi-user.target ``` ```bash systemctl enable --now saveany-bot ``` procd (OpenWrt) 创建 `/etc/init.d/saveanybot`，参考 [wrt_init](https://github.com/krau/SaveAny-Bot/blob/main/docs/confs/wrt_init) 并修改工作目录与程序路径： ```sh #!/bin/sh /etc/rc.common START=99 STOP=10 description="SaveAnyBot" WORKING_DIR="/mnt/mmc1-1/SaveAnyBot" EXEC_PATH="$WORKING_DIR/saveany-bot" start() { cd $WORKING_DIR && $EXEC_PATH & } stop() { killall saveany-bot; } ``` ```bash chmod +x /etc/init.d/saveanybot ln -s /etc/init.d/saveanybot /etc/rc.d/S99saveanybot ``` 使用 Docker 部署 # Docker Compose # 下载 docker-compose.yml，按需修改端口和数据目录，然后启动：'><meta property="og:locale" content="zh"><meta property="og:type" content="article"><meta property="article:section" content="deployment"><meta property="article:modified_time" content="2026-12-26T08:44:34+07:00"><meta property="og:image" content="https://sabot.unv.app/og-image.png"><title>安装与更新 | Save Any Bot</title><link rel=icon href=/favicon.png><link rel=manifest href=/manifest.json><link rel=canonical href=https://sabot.unv.app/deployment/installation/><link rel=alternate hreflang=en href=https://sabot.unv.app/en/deployment/installation/ title="Installation and updates"><link rel=stylesheet href=/book.min.a22f4c7d8c2bdc5e3d6e34ba11cb59ab50ea5772594e71305bfd5a595dc78b7e.css integrity="sha256-oi9MfYwr3F49bjS6EctZq1DqV3JZTnEwW/1aWV3Hi34=" crossorigin=anonymous><meta property="og:image:width" content="1280"><meta property="og:image:height" content="640"><meta name=twitter:card content="summary_large_image"><meta name=twitter:title content="安装与更新 | Save Any Bot"><meta name=twitter:image content="https://sabot.unv.app/og-image.png"></head><body dir=ltr><input type=checkbox class="hidden toggle" id=menu-control>
+SAVEANY_LISTEN='0.0.0.0:28080' ./saveany-bot 自动生成的管理员密码用于首次登录，也可通过环境变量 SAVEANY_ADMIN_PASSWORD 预设。初始密码仅在首次启动时打印，登录后可在侧栏修改密码。打开日志中的直达地址后，参照指南页面完成初始化：
+在 Telegram 页面填写 Bot Token。 在存储页面添加至少一个存储。 在用户页面添加你的 Telegram User ID。 实例所有者 # 仅所有者可执行的操作（/update、/parser install、/purge、/status）只对一个账号开放。请在“设置 → Web → 所有者 Chat ID”（web.owner_chat_id）中显式指定；该值必须是白名单内已启用的用户，填 0 表示清除。
+未指定时，Bot 会依次回退到此前启动时记录的所有者（meta.owner_chat_id，仅在该账号仍在白名单内时生效），最后回退到按创建顺序的第一个白名单用户。创建顺序只是兜底而非指定：有多个白名单账号时请显式设置所有者。启动时以及每次设置重载后都会记录解析结果与来源："><meta property="og:locale" content="zh"><meta property="og:type" content="article"><meta property="article:section" content="deployment"><meta property="article:modified_time" content="2027-01-02T20:52:34+07:00"><meta property="og:image" content="https://sabot.unv.app/og-image.png"><title>安装与更新 | Save Any Bot</title><link rel=icon href=/favicon.png><link rel=manifest href=/manifest.json><link rel=canonical href=https://sabot.unv.app/deployment/installation/><link rel=alternate hreflang=en href=https://sabot.unv.app/en/deployment/installation/ title="Installation and updates"><link rel=stylesheet href=/book.min.a22f4c7d8c2bdc5e3d6e34ba11cb59ab50ea5772594e71305bfd5a595dc78b7e.css integrity="sha256-oi9MfYwr3F49bjS6EctZq1DqV3JZTnEwW/1aWV3Hi34=" crossorigin=anonymous><meta property="og:image:width" content="1280"><meta property="og:image:height" content="640"><meta name=twitter:card content="summary_large_image"><meta name=twitter:title content="安装与更新 | Save Any Bot"><meta name=twitter:image content="https://sabot.unv.app/og-image.png"></head><body dir=ltr><input type=checkbox class="hidden toggle" id=menu-control>
 <input type=checkbox class="hidden toggle" id=toc-control><main class="container flex"><aside class=book-menu><div class=book-menu-content><nav><h2 class=book-brand><a class="flex align-center" href=/><img src=/logo.svg alt=Logo class=book-icon><span>Save Any Bot</span></a></h2><ul class=book-languages><li><input type=checkbox id=languages class=toggle>
 <label for=languages class=flex><a role=button class="flex flex-auto"><img src=/svg/translate.svg class=book-icon alt=Languages>
-简体中文</a></label><ul><li><a href=/en/deployment/installation/>English</a></li></ul></li></ul><ul><li><a href=https://github.com/krau/SaveAny-Bot target=_blank rel=noopener>🔗 GitHub</a></li></ul><ul><li><span>部署指南</span><ul><li><a href=/deployment/installation/ class=active>安装与更新</a></li><li><a href=/deployment/configuration/>配置说明</a><ul><li><a href=/deployment/configuration/storages/>存储端配置</a></li></ul></li><li><a href=/deployment/migration/>从 v0 升级</a></li></ul></li><li><a href=/usage/>使用帮助</a><ul><li><a href=/usage/silent/>静默模式</a></li><li><a href=/usage/rules/>存储规则</a></li><li><a href=/usage/watch/>监听聊天</a></li><li><a href=/usage/directlinks/>链接下载</a></li><li><a href=/usage/aria2/>Aria2 下载</a></li><li><a href=/usage/ytdlp/>视频下载 (yt-dlp)</a></li><li><a href=/usage/transfer/>存储间传输</a></li><li><a href=/usage/parsers/>转存 Telegram 之外的文件</a></li><li><a href=/usage/config/>文件命名与重名策略</a></li><li><a href=/usage/api/>HTTP API</a></li><li><a href=/usage/cli/>命令行子命令</a></li></ul></li><li><a href=/help/>常见问题</a><ul></ul></li><li><a href=/contribute/>参与开发</a><ul><li><a href=/contribute/testing/>测试</a></li></ul></li></ul></nav><script>(function(){var e=document.querySelector("aside .book-menu-content");addEventListener("beforeunload",function(){localStorage.setItem("menu.scrollTop",e.scrollTop)}),e.scrollTop=localStorage.getItem("menu.scrollTop")})()</script></div></aside><div class=book-page><header class=book-header><div class="flex align-center justify-between"><label for=menu-control><img src=/svg/menu.svg class=book-icon alt=Menu></label><h3>安装与更新</h3><label for=toc-control><img src=/svg/toc.svg class=book-icon alt="Table of Contents"></label></div><aside class="hidden clearfix"><nav id=TableOfContents><ul><li><a href=#从预编译文件部署>从预编译文件部署</a><ul><li><a href=#进程守护>进程守护</a></li></ul></li><li><a href=#使用-docker-部署>使用 Docker 部署</a><ul><li><a href=#docker-compose>Docker Compose</a></li><li><a href=#docker>Docker</a></li></ul></li><li><a href=#更新>更新</a><ul><li><a href=#预编译二进制>预编译二进制</a></li><li><a href=#docker-1>Docker</a></li><li><a href=#docker-compose-1>Docker Compose</a></li></ul></li></ul></nav></aside></header><article class="markdown book-article"><h1 id=安装与更新>安装与更新
+简体中文</a></label><ul><li><a href=/en/deployment/installation/>English</a></li></ul></li></ul><ul><li><a href=https://github.com/krau/SaveAny-Bot target=_blank rel=noopener>🔗 GitHub</a></li></ul><ul><li><span>部署指南</span><ul><li><a href=/deployment/installation/ class=active>安装与更新</a></li><li><a href=/deployment/configuration/>配置说明</a><ul><li><a href=/deployment/configuration/storages/>存储端配置</a></li></ul></li><li><a href=/deployment/migration/>从 v0 升级</a></li></ul></li><li><a href=/usage/>使用帮助</a><ul><li><a href=/usage/silent/>静默模式</a></li><li><a href=/usage/rules/>存储规则</a></li><li><a href=/usage/watch/>监听会话</a></li><li><a href=/usage/directlinks/>链接下载</a></li><li><a href=/usage/aria2/>Aria2 下载</a></li><li><a href=/usage/ytdlp/>视频下载 (yt-dlp)</a></li><li><a href=/usage/transfer/>存储间传输</a></li><li><a href=/usage/parsers/>转存 Telegram 之外的文件</a></li><li><a href=/usage/config/>文件命名与重名策略</a></li><li><a href=/usage/cli/>命令行子命令</a></li><li><a href=/usage/api/>HTTP API</a></li><li><a href=/usage/ops/>运维命令</a></li></ul></li><li><a href=/help/>常见问题</a><ul></ul></li><li><a href=/contribute/>参与开发</a><ul><li><a href=/contribute/testing/>测试</a></li></ul></li></ul></nav><script>(function(){var e=document.querySelector("aside .book-menu-content");addEventListener("beforeunload",function(){localStorage.setItem("menu.scrollTop",e.scrollTop)}),e.scrollTop=localStorage.getItem("menu.scrollTop")})()</script></div></aside><div class=book-page><header class=book-header><div class="flex align-center justify-between"><label for=menu-control><img src=/svg/menu.svg class=book-icon alt=Menu></label><h3>安装与更新</h3><label for=toc-control><img src=/svg/toc.svg class=book-icon alt="Table of Contents"></label></div><aside class="hidden clearfix"><nav id=TableOfContents><ul><li><a href=#从预编译文件部署>从预编译文件部署</a><ul><li><a href=#实例所有者>实例所有者</a></li><li><a href=#进程守护>进程守护</a></li></ul></li><li><a href=#使用-docker-部署>使用 Docker 部署</a><ul><li><a href=#docker-compose>Docker Compose</a></li><li><a href=#docker>Docker</a></li></ul></li><li><a href=#更新>更新</a><ul><li><a href=#预编译二进制>预编译二进制</a></li><li><a href=#docker-1>Docker</a></li><li><a href=#docker-compose-1>Docker Compose</a></li><li><a href=#数据库快照>数据库快照</a></li></ul></li></ul></nav></aside></header><article class="markdown book-article"><h1 id=安装与更新>安装与更新
 <a class=anchor href=#%e5%ae%89%e8%a3%85%e4%b8%8e%e6%9b%b4%e6%96%b0>#</a></h1><p>准备空数据目录即可启动，随后在 Web 控制台完成 Bot、存储和用户配置。</p><h2 id=从预编译文件部署>从预编译文件部署
 <a class=anchor href=#%e4%bb%8e%e9%a2%84%e7%bc%96%e8%af%91%e6%96%87%e4%bb%b6%e9%83%a8%e7%bd%b2>#</a></h2><p>在 <a href=https://github.com/krau/SaveAny-Bot/releases>Release</a> 页面下载对应平台的二进制文件并解压：</p><div class=highlight><pre tabindex=0 style=color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4><code class=language-bash data-lang=bash><span style=display:flex><span>chmod +x saveany-bot
 </span></span><span style=display:flex><span>./saveany-bot
 </span></span></code></pre></div><p>程序默认使用当前目录下的 <code>data/</code> 保存数据库和会话。Web UI 默认监听 <code>127.0.0.1:28080</code>，启动时会输出带访问 Token 的直达地址：</p><div class=highlight><pre tabindex=0 style=color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4><code class=language-text data-lang=text><span style=display:flex><span>Web UI available at http://127.0.0.1:28080/?token=...
 </span></span></code></pre></div><p>打开该地址即可登录。未在“设置 → Web”中指定访问 Token 时，每次启动均会重新生成。</p><p>如需在其他网卡或端口访问，通过命令行指定监听地址：</p><div class=highlight><pre tabindex=0 style=color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4><code class=language-bash data-lang=bash><span style=display:flex><span>./saveany-bot --listen 0.0.0.0:28080
 </span></span></code></pre></div><p>对应的环境变量为 <code>SAVEANY_LISTEN</code>：</p><div class=highlight><pre tabindex=0 style=color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4><code class=language-bash data-lang=bash><span style=display:flex><span>SAVEANY_LISTEN<span style=color:#f92672>=</span><span style=color:#e6db74>&#39;0.0.0.0:28080&#39;</span> ./saveany-bot
-</span></span></code></pre></div><p>自动生成的管理员密码用于首次登录，也可通过环境变量 <code>SAVEANY_ADMIN_PASSWORD</code> 预设。初始密码仅在首次启动时打印，登录后可在侧栏修改密码。打开日志中的直达地址后，参照指南页面完成初始化：</p><ol><li>在 Telegram 页面填写 Bot Token。</li><li>在存储页面添加至少一个存储。</li><li>在用户页面添加你的 Telegram User ID。</li></ol><h3 id=进程守护>进程守护
-<a class=anchor href=#%e8%bf%9b%e7%a8%8b%e5%ae%88%e6%8a%a4>#</a></h3><div class=book-tabs><input type=radio class=toggle name=tabs-daemon id=tabs-daemon-0 checked>
-<label for=tabs-daemon-0>systemd (常规 Linux)</label><div class="book-tabs-content markdown-inner">创建 `/etc/systemd/system/saveany-bot.service`：
-```ini
-[Unit]
-Description=SaveAnyBot
-After=systemd-user-sessions.service
-[Service]
-Type=simple
-WorkingDirectory=/yourpath/
-ExecStart=/yourpath/saveany-bot
-Restart=always
-[Install]
-WantedBy=multi-user.target
-```
-```bash
-systemctl enable --now saveany-bot
-```</div><input type=radio class=toggle name=tabs-daemon id=tabs-daemon-1>
-<label for=tabs-daemon-1>procd (OpenWrt)</label><div class="book-tabs-content markdown-inner">创建 `/etc/init.d/saveanybot`，参考 [wrt_init](https://github.com/krau/SaveAny-Bot/blob/main/docs/confs/wrt_init) 并修改工作目录与程序路径：
-```sh
-#!/bin/sh /etc/rc.common
-START=99
-STOP=10
-description="SaveAnyBot"
-WORKING_DIR="/mnt/mmc1-1/SaveAnyBot"
-EXEC_PATH="$WORKING_DIR/saveany-bot"
-start() { cd $WORKING_DIR && $EXEC_PATH & }
-stop() { killall saveany-bot; }
-```
-```bash
-chmod +x /etc/init.d/saveanybot
-ln -s /etc/init.d/saveanybot /etc/rc.d/S99saveanybot
-```</div></div><h2 id=使用-docker-部署>使用 Docker 部署
+</span></span></code></pre></div><p>自动生成的管理员密码用于首次登录，也可通过环境变量 <code>SAVEANY_ADMIN_PASSWORD</code> 预设。初始密码仅在首次启动时打印，登录后可在侧栏修改密码。打开日志中的直达地址后，参照指南页面完成初始化：</p><ol><li>在 Telegram 页面填写 Bot Token。</li><li>在存储页面添加至少一个存储。</li><li>在用户页面添加你的 Telegram User ID。</li></ol><h3 id=实例所有者>实例所有者
+<a class=anchor href=#%e5%ae%9e%e4%be%8b%e6%89%80%e6%9c%89%e8%80%85>#</a></h3><p>仅所有者可执行的操作（<code>/update</code>、<code>/parser install</code>、<code>/purge</code>、<code>/status</code>）只对一个账号开放。请在“设置 → Web → 所有者 Chat ID”（<code>web.owner_chat_id</code>）中显式指定；该值必须是白名单内已启用的用户，填 <code>0</code> 表示清除。</p><p>未指定时，Bot 会依次回退到此前启动时记录的所有者（<code>meta.owner_chat_id</code>，仅在该账号仍在白名单内时生效），最后回退到按创建顺序的第一个白名单用户。创建顺序只是兜底而非指定：有多个白名单账号时请显式设置所有者。启动时以及每次设置重载后都会记录解析结果与来源：</p><div class=highlight><pre tabindex=0 style=color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4><code class=language-text data-lang=text><span style=display:flex><span>INFO Instance owner resolved chat_id=-1001234567890 source=web.owner_chat_id
+</span></span></code></pre></div><h3 id=进程守护>进程守护
+<a class=anchor href=#%e8%bf%9b%e7%a8%8b%e5%ae%88%e6%8a%a4>#</a></h3><h4 id=systemd常规-linux>systemd（常规 Linux）
+<a class=anchor href=#systemd%e5%b8%b8%e8%a7%84-linux>#</a></h4><p>创建 <code>/etc/systemd/system/saveany-bot.service</code>：</p><div class=highlight><pre tabindex=0 style=color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4><code class=language-ini data-lang=ini><span style=display:flex><span><span style=color:#66d9ef>[Unit]</span>
+</span></span><span style=display:flex><span><span style=color:#a6e22e>Description</span><span style=color:#f92672>=</span><span style=color:#e6db74>SaveAnyBot</span>
+</span></span><span style=display:flex><span><span style=color:#a6e22e>After</span><span style=color:#f92672>=</span><span style=color:#e6db74>systemd-user-sessions.service</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#66d9ef>[Service]</span>
+</span></span><span style=display:flex><span><span style=color:#a6e22e>Type</span><span style=color:#f92672>=</span><span style=color:#e6db74>simple</span>
+</span></span><span style=display:flex><span><span style=color:#a6e22e>WorkingDirectory</span><span style=color:#f92672>=</span><span style=color:#e6db74>/yourpath/</span>
+</span></span><span style=display:flex><span><span style=color:#a6e22e>ExecStart</span><span style=color:#f92672>=</span><span style=color:#e6db74>/yourpath/saveany-bot</span>
+</span></span><span style=display:flex><span><span style=color:#a6e22e>Restart</span><span style=color:#f92672>=</span><span style=color:#e6db74>always</span>
+</span></span><span style=display:flex><span>
+</span></span><span style=display:flex><span><span style=color:#66d9ef>[Install]</span>
+</span></span><span style=display:flex><span><span style=color:#a6e22e>WantedBy</span><span style=color:#f92672>=</span><span style=color:#e6db74>multi-user.target</span>
+</span></span></code></pre></div><div class=highlight><pre tabindex=0 style=color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4><code class=language-bash data-lang=bash><span style=display:flex><span>systemctl enable --now saveany-bot
+</span></span></code></pre></div><h4 id=procdopenwrt>procd（OpenWrt）
+<a class=anchor href=#procdopenwrt>#</a></h4><p>创建 <code>/etc/init.d/saveanybot</code>，参考 <a href=https://github.com/krau/SaveAny-Bot/blob/main/docs/confs/wrt_init>wrt_init</a> 并修改工作目录与程序路径：</p><div class=highlight><pre tabindex=0 style=color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4><code class=language-sh data-lang=sh><span style=display:flex><span><span style=color:#75715e>#!/bin/sh /etc/rc.common
+</span></span></span><span style=display:flex><span><span style=color:#75715e></span>START<span style=color:#f92672>=</span><span style=color:#ae81ff>99</span>
+</span></span><span style=display:flex><span>STOP<span style=color:#f92672>=</span><span style=color:#ae81ff>10</span>
+</span></span><span style=display:flex><span>description<span style=color:#f92672>=</span><span style=color:#e6db74>&#34;SaveAnyBot&#34;</span>
+</span></span><span style=display:flex><span>WORKING_DIR<span style=color:#f92672>=</span><span style=color:#e6db74>&#34;/mnt/mmc1-1/SaveAnyBot&#34;</span>
+</span></span><span style=display:flex><span>EXEC_PATH<span style=color:#f92672>=</span><span style=color:#e6db74>&#34;</span>$WORKING_DIR<span style=color:#e6db74>/saveany-bot&#34;</span>
+</span></span><span style=display:flex><span>start<span style=color:#f92672>()</span> <span style=color:#f92672>{</span> cd $WORKING_DIR <span style=color:#f92672>&amp;&amp;</span> $EXEC_PATH &amp; <span style=color:#f92672>}</span>
+</span></span><span style=display:flex><span>stop<span style=color:#f92672>()</span> <span style=color:#f92672>{</span> killall saveany-bot; <span style=color:#f92672>}</span>
+</span></span></code></pre></div><div class=highlight><pre tabindex=0 style=color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4><code class=language-bash data-lang=bash><span style=display:flex><span>chmod +x /etc/init.d/saveanybot
+</span></span><span style=display:flex><span>ln -s /etc/init.d/saveanybot /etc/rc.d/S99saveanybot
+</span></span></code></pre></div><h2 id=使用-docker-部署>使用 Docker 部署
 <a class=anchor href=#%e4%bd%bf%e7%94%a8-docker-%e9%83%a8%e7%bd%b2>#</a></h2><h3 id=docker-compose>Docker Compose
 <a class=anchor href=#docker-compose>#</a></h3><p>下载 <a href=https://github.com/krau/SaveAny-Bot/blob/main/docker-compose.yml>docker-compose.yml</a>，按需修改端口和数据目录，然后启动：</p><div class=highlight><pre tabindex=0 style=color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4><code class=language-bash data-lang=bash><span style=display:flex><span>docker compose up -d
 </span></span><span style=display:flex><span>docker compose logs -f saveany-bot
@@ -167,6 +99,7 @@ ln -s /etc/init.d/saveanybot /etc/rc.d/S99saveanybot
 </span></span></code></pre></div><h3 id=docker-compose-1>Docker Compose
 <a class=anchor href=#docker-compose-1>#</a></h3><div class=highlight><pre tabindex=0 style=color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4><code class=language-bash data-lang=bash><span style=display:flex><span>docker compose pull
 </span></span><span style=display:flex><span>docker compose up -d
-</span></span></code></pre></div><p>更新前请备份 <code>data/</code>，并保留 Docker 数据卷。</p></article><footer class=book-footer><div class="flex flex-wrap justify-between"><div><a class="flex align-center" href=https://github.com/krau/saveany-bot/commit/f692f3ad66c3d5dc05d5d32358fd41667a924354 title='最后修改者 vibecoder11200 | 2026/12/26' target=_blank rel=noopener><img src=/svg/calendar.svg class=book-icon alt>
-<span>2026/12/26</span></a></div><div><a class="flex align-center" href=https://github.com/krau/saveany-bot/edit/main/docs/content/zh/deployment/installation.md target=_blank rel=noopener><img src=/svg/edit.svg class=book-icon alt>
-<span>编辑本页</span></a></div></div><script>(function(){function e(e){const t=window.getSelection(),n=document.createRange();n.selectNodeContents(e),t.removeAllRanges(),t.addRange(n)}document.querySelectorAll("pre code").forEach(t=>{t.addEventListener("click",function(){if(window.getSelection().toString())return;e(t.parentElement),navigator.clipboard&&navigator.clipboard.writeText(t.parentElement.textContent)})})})()</script></footer><div class=book-comments></div><label for=menu-control class="hidden book-menu-overlay"></label></div><aside class=book-toc><div class=book-toc-content><nav id=TableOfContents><ul><li><a href=#从预编译文件部署>从预编译文件部署</a><ul><li><a href=#进程守护>进程守护</a></li></ul></li><li><a href=#使用-docker-部署>使用 Docker 部署</a><ul><li><a href=#docker-compose>Docker Compose</a></li><li><a href=#docker>Docker</a></li></ul></li><li><a href=#更新>更新</a><ul><li><a href=#预编译二进制>预编译二进制</a></li><li><a href=#docker-1>Docker</a></li><li><a href=#docker-compose-1>Docker Compose</a></li></ul></li></ul></nav></div></aside></main></body></html>
+</span></span></code></pre></div><p>更新前请备份 <code>data/</code>，并保留 Docker 数据卷。</p><h3 id=数据库快照>数据库快照
+<a class=anchor href=#%e6%95%b0%e6%8d%ae%e5%ba%93%e5%bf%ab%e7%85%a7>#</a></h3><p>若某个版本会改动数据库结构，程序会先复制当前数据库并用 SQLite 的完整性检查验证副本；无法写入或无法验证副本时，启动会拒绝执行迁移。快照保存在数据库文件旁，文件名带有迁移前的结构版本，因此从结构 3 迁移的 <code>data/saveany.db</code> 会留下 <code>data/saveany.db.pre-v3</code>。在程序内更新（Telegram 的 <code>/update</code> 或网页控制台的 <strong>系统</strong>）同样会在替换二进制前生成该快照，失败时报错并且不执行更新。</p><p>重新安装旧版本并不能撤销结构变更。回滚时请先停止程序，用快照替换当前数据库，再运行旧版本。快照不会被自动删除，请自行清理不再需要的文件。</p></article><footer class=book-footer><div class="flex flex-wrap justify-between"><div><a class="flex align-center" href=https://github.com/krau/saveany-bot/commit/9045d636dff532c5544922580aa52e2f08949881 title='最后修改者 vibecoder11200 | 2027/01/02' target=_blank rel=noopener><img src=/svg/calendar.svg class=book-icon alt>
+<span>2027/01/02</span></a></div><div><a class="flex align-center" href=https://github.com/krau/saveany-bot/edit/main/docs/content/zh/deployment/installation.md target=_blank rel=noopener><img src=/svg/edit.svg class=book-icon alt>
+<span>编辑本页</span></a></div></div><script>(function(){function e(e){const t=window.getSelection(),n=document.createRange();n.selectNodeContents(e),t.removeAllRanges(),t.addRange(n)}document.querySelectorAll("pre code").forEach(t=>{t.addEventListener("click",function(){if(window.getSelection().toString())return;e(t.parentElement),navigator.clipboard&&navigator.clipboard.writeText(t.parentElement.textContent)})})})()</script></footer><div class=book-comments></div><label for=menu-control class="hidden book-menu-overlay"></label></div><aside class=book-toc><div class=book-toc-content><nav id=TableOfContents><ul><li><a href=#从预编译文件部署>从预编译文件部署</a><ul><li><a href=#实例所有者>实例所有者</a></li><li><a href=#进程守护>进程守护</a></li></ul></li><li><a href=#使用-docker-部署>使用 Docker 部署</a><ul><li><a href=#docker-compose>Docker Compose</a></li><li><a href=#docker>Docker</a></li></ul></li><li><a href=#更新>更新</a><ul><li><a href=#预编译二进制>预编译二进制</a></li><li><a href=#docker-1>Docker</a></li><li><a href=#docker-compose-1>Docker Compose</a></li><li><a href=#数据库快照>数据库快照</a></li></ul></li></ul></nav></div></aside></main></body></html>

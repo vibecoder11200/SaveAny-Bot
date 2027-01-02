@@ -2,5 +2,5 @@
  Storage Configuration
  &lt;a class="anchor" href="#storage-configuration">#&lt;/a>
 &lt;/h1>
-&lt;p>Add storages on the &lt;strong>Storages&lt;/strong> page in the web console and fill in the fields below.&lt;/p>
+&lt;p>Add storages on the &lt;strong>Storages&lt;/strong> page in the web console and fill in the fields below. Every storage also has an &lt;code>enable&lt;/code> switch: a disabled storage keeps its record and its name, but it is not loaded, so no command, rule, transfer or API call can target it until it is enabled again.&lt;/p>
 &lt;p>Storage names can contain spaces, Unicode, and symbols (up to 64 characters, excluding control characters). Quote names containing spaces when using bot commands such as &lt;code>/dirs&lt;/code> or &lt;code>/transfer&lt;/code>. Rename a storage on the same page at any time; user defaults, directories, rules, and storage filters reference the stable storage ID, so they are unaffected by the name change.&lt;/p></description></item></channel></rss>
