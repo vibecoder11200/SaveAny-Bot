@@ -53,7 +53,8 @@ go test -race ./core/... ./pkg/queue/... ./storage/...
 cd web/ui && node node_modules/vue-tsc/bin/vue-tsc.js --noEmit
 # production (token read from the running container's settings, not $TOKEN)
 ssh root@160.30.113.48 'curl -fsS http://127.0.0.1:8080/health'
-ssh root@160.30.113.48 'curl -fsS -H "Authorization: Bearer $(docker exec saveany-bot-v1 cat /run/sab-token)" http://127.0.0.1:8080/api/v1/meta | jq -e ".schema_version==5"'
+# The container has no /run/sab-token; the token is printed once at boot.
+ssh root@160.30.113.48 'T=$(docker logs saveany-bot-v1 2>&1 | grep -o "token=[A-Za-z0-9_-]*" | tail -1 | cut -d= -f2); curl -fsS -H "Authorization: Bearer $T" http://127.0.0.1:8080/api/v1/meta | jq -e ".schema_version==5"'
 ```
 
 ## Acceptance Criteria

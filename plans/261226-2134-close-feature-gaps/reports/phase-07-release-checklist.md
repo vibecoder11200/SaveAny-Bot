@@ -95,14 +95,19 @@ Known gaps in this environment, to be closed on the release host:
 
    ```bash
    ssh root@160.30.113.48 'curl -fsS http://127.0.0.1:8080/health'
-   ssh root@160.30.113.48 'curl -fsS -H "Authorization: Bearer $(docker exec saveany-bot-v1 cat /run/sab-token)" \
-     http://127.0.0.1:8080/api/v1/meta | jq -e ".schema_version==5"'
+   # /run/sab-token does not exist in this deployment: the process token is
+   # printed once at boot, so read it from the log of the new start.
+   ssh root@160.30.113.48 'T=$(docker logs saveany-bot-v1 2>&1 | grep -o "token=[A-Za-z0-9_-]*" | tail -1 | cut -d= -f2); \
+     curl -fsS -H "Authorization: Bearer $T" http://127.0.0.1:8080/api/v1/meta | jq -e ".schema_version==5"'
    ```
 
    Then, in the console: bot initialised with the real token, userbot session
    intact, row counts match the pre-upgrade numbers, save + dedup repeat +
    `/history` counts, and the destructive routes still refuse without an
-   explicit `web.api_token`.
+   explicit `web.api_token` — production currently runs with `web.api_token`
+   empty, so delete/copy/move answer `403 not_configured` until an operator sets
+   one (`web.owner_chat_id` is unset too, so the owner falls back to the first
+   whitelisted user by `users.id`).
 4. Record `reports/release-fork.3.md`: matrix results, rehearsal and crash-loop
    evidence, image digests, production verification and the rollback command.
 5. Leave the previous image and the pre-upgrade backup on the host; mark phase
