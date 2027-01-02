@@ -54,8 +54,7 @@ INFO Instance owner resolved chat_id=-1001234567890 source=web.owner_chat_id
 
 ### 进程守护
 
-{{< tabs "daemon" >}}
-{{< tab "systemd (常规 Linux)" >}}
+#### systemd（常规 Linux）
 
 创建 `/etc/systemd/system/saveany-bot.service`：
 
@@ -78,8 +77,7 @@ WantedBy=multi-user.target
 systemctl enable --now saveany-bot
 ```
 
-{{< /tab >}}
-{{< tab "procd (OpenWrt)" >}}
+#### procd（OpenWrt）
 
 创建 `/etc/init.d/saveanybot`，参考 [wrt_init](https://github.com/krau/SaveAny-Bot/blob/main/docs/confs/wrt_init) 并修改工作目录与程序路径：
 
@@ -99,8 +97,6 @@ chmod +x /etc/init.d/saveanybot
 ln -s /etc/init.d/saveanybot /etc/rc.d/S99saveanybot
 ```
 
-{{< /tab >}}
-{{< /tabs >}}
 
 ## 使用 Docker 部署
 

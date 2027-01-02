@@ -54,8 +54,7 @@ INFO Instance owner resolved chat_id=-1001234567890 source=web.owner_chat_id
 
 ### Process supervision
 
-{{< tabs "daemon" >}}
-{{< tab "systemd (Linux)" >}}
+#### systemd (Linux)
 
 Create `/etc/systemd/system/saveany-bot.service`:
 
@@ -78,8 +77,7 @@ WantedBy=multi-user.target
 systemctl enable --now saveany-bot
 ```
 
-{{< /tab >}}
-{{< tab "procd (OpenWrt)" >}}
+#### procd (OpenWrt)
 
 Create `/etc/init.d/saveanybot`, based on [wrt_init](https://github.com/krau/SaveAny-Bot/blob/main/docs/confs/wrt_init), and adjust the working directory and executable path:
 
@@ -99,8 +97,6 @@ chmod +x /etc/init.d/saveanybot
 ln -s /etc/init.d/saveanybot /etc/rc.d/S99saveanybot
 ```
 
-{{< /tab >}}
-{{< /tabs >}}
 
 ## Docker deployment
 
