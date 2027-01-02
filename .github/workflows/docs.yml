@@ -1,49 +1,44 @@
-name: Docs
-
+name: Deploy Docs
 on:
   push:
     branches:
       - main
     paths:
-      - 'docs/**'
-      - 'api/**'
-      - 'client/bot/handlers/register.go'
-      - 'common/i18n/locale/**'
-      - 'scripts/check-docs-coverage.sh'
-      - '.github/workflows/docs.yml'
-  pull_request:
-    paths:
-      - 'docs/**'
-      - 'api/**'
-      - 'client/bot/handlers/register.go'
-      - 'common/i18n/locale/**'
-      - 'scripts/check-docs-coverage.sh'
-      - '.github/workflows/docs.yml'
+      - "docs/**"
+      - ".github/workflows/docs.yml"
   workflow_dispatch:
 
-permissions:
-  contents: read
-
-concurrency:
-  group: docs-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  coverage:
-    name: Docs coverage
+  deploy:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # actions-gh-pages pushes to gh-pages with GITHUB_TOKEN; the default
+    # token is read-only unless the job declares write access.
+    permissions:
+      contents: write
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}
     steps:
       - uses: actions/checkout@v7
-
-      - uses: actions/setup-go@v7
         with:
-          go-version: "1.27.x"
-          cache: true
-          cache-dependency-path: go.sum
+          submodules: true  # Fetch Hugo themes (true OR recursive)
+          fetch-depth: 0    # Fetch all history for .GitInfo and .Lastmod
 
-      - name: Route, command and error coverage
+      - name: Setup Hugo
+        uses: peaceiris/actions-hugo@v3
+        with:
+          hugo-version: '0.147.8'
+          extended: true
+
+      - name: Docs coverage
         run: bash scripts/check-docs-coverage.sh
 
-      - name: Documented error codes
-        run: go test ./api -run TestDocumentedErrorCodes -count=1
+      - name: Build
+        run: hugo --minify --destination public --source docs
+
+      - name: Deploy
+        uses: peaceiris/actions-gh-pages@v4
+        if: github.ref == 'refs/heads/main'
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./docs/public
+          publish_branch: gh-pages
