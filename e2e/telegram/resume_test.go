@@ -132,7 +132,7 @@ func TestTelegramTaskDownloadResumesAfterMockFailure(t *testing.T) {
 	firstClient := &failingDownloadClient{Client: base, failAfter: 3}
 	file := tfilepkg.NewTGFile(location, firstClient, int64(len(content)), name)
 	storage := &recordingStorage{}
-	first, err := tfile.NewTGFileTask(taskID, context.Background(), file, storage, name, nil, 0)
+	first, err := tfile.NewTGFileTask(taskID, context.Background(), file, storage, name, nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestTelegramTaskDownloadResumesAfterMockFailure(t *testing.T) {
 
 	secondClient := &failingDownloadClient{Client: base}
 	file = tfilepkg.NewTGFile(location, secondClient, int64(len(content)), name)
-	second, err := tfile.NewTGFileTask(taskID, context.Background(), file, storage, name, nil, 0)
+	second, err := tfile.NewTGFileTask(taskID, context.Background(), file, storage, name, nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
