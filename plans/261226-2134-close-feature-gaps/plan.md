@@ -54,6 +54,13 @@ reporting no pending update. Evidence is in
 still open because it needs a real Telegram message: the save + dedup repeat +
 `/history` smoke.
 
+A follow-up bug-fix batch (`v1.1.0-fork.4`, no schema change) corrected the
+wording those smokes depend on: a dedup or size-policy skip now reports itself
+as a skip, a task that saved nothing ends as `skipped`, and boot catch-up
+announces a watched chat it could not backfill for a missing peer. Deployed to
+production on 2027-01-03; see
+[reports/release-fork.4.md](./reports/release-fork.4.md).
+
 ## Phases
 
 | # | Phase | Status |
@@ -64,7 +71,7 @@ still open because it needs a real Telegram message: the save + dedup repeat +
 | 4 | [Task Ownership](./phase-04-task-ownership.md) | Done |
 | 5 | [Storage Capabilities](./phase-05-storage-capabilities.md) | Done |
 | 6 | [Docs & Help](./phase-06-docs-and-help.md) | Done |
-| 7 | [Release & Rollout](./phase-07-release-and-rollout.md) | Deployed (bot-path smoke pending) |
+| 7 | [Release & Rollout](./phase-07-release-and-rollout.md) | Deployed as fork.3, then fork.4 (bot-path smoke pending) |
 
 ## Success Criteria
 
