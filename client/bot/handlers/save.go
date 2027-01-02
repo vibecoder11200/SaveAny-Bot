@@ -28,7 +28,7 @@ import (
 
 func handleSaveCmd(ctx *ext.Context, update *ext.Update) error {
 	logger := log.FromContext(ctx)
-	args := strings.Split(update.EffectiveMessage.Text, " ")
+	args := strutil.ParseArgsRespectQuotes(update.EffectiveMessage.Text)
 	if len(args) >= 3 {
 		return handleBatchSave(ctx, update, args[1:])
 	}
@@ -62,7 +62,7 @@ func handleSaveCmd(ctx *ext.Context, update *ext.Update) error {
 }
 
 func handleSilentSaveReplied(ctx *ext.Context, update *ext.Update) error {
-	args := strings.Split(string(update.EffectiveMessage.Text), " ")
+	args := strutil.ParseArgsRespectQuotes(update.EffectiveMessage.Text)
 	if len(args) >= 3 {
 		return handleBatchSave(ctx, update, args[1:])
 	}

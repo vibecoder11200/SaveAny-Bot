@@ -211,10 +211,15 @@ func handleTransferCallback(ctx *ext.Context, userID, chatID int64, targetStorag
 
 	elems := make([]transfer.TaskElement, 0, len(data.TransferFiles))
 	var totalSize int64
+	vanished := make([]string, 0)
 	for _, filePath := range data.TransferFiles {
 		fileInfo, ok := fileMap[filePath]
 		if !ok {
+			// The file disappeared between the selection prompt and the
+			// confirmation; report it instead of silently transferring fewer
+			// files than the user picked.
 			logger.Warnf("File not found in source storage: %s", filePath)
+			vanished = append(vanished, filePath)
 			continue
 		}
 		elem := transfer.NewTaskElement(sourceStorage, fileInfo, targetStorage, dirPath)
@@ -222,6 +227,14 @@ func handleTransferCallback(ctx *ext.Context, userID, chatID int64, targetStorag
 		totalSize += fileInfo.Size
 	}
 
+	if len(vanished) > 0 {
+		ctx.SendMessage(chatID, &tg.MessagesSendMessageRequest{
+			Message: i18n.T(i18nk.BotMsgTransferInfoSkippedFiles, map[string]any{
+				"Count": len(vanished),
+				"Files": strings.Join(vanished[:min(len(vanished), 10)], "\n"),
+			}),
+		})
+	}
 	if len(elems) == 0 {
 		ctx.EditMessage(chatID, &tg.MessagesEditMessageRequest{
 			ID:      msgID,

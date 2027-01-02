@@ -1,6 +1,7 @@
 package database
 
 import (
+	"errors"
 	"testing"
 
 	"gorm.io/gorm"
@@ -92,5 +93,71 @@ func TestSavedFileStats(t *testing.T) {
 	}
 	if stats.ByStorage[0].Count < stats.ByStorage[1].Count {
 		t.Fatal("by-storage must be ordered by count desc")
+	}
+}
+
+func TestListSavedFilesSearchIsLiteral(t *testing.T) {
+	ctx := setupDedupDB(t)
+	paths := []string{`a/100%_done.zip`, `a/back\slash.zip`, "a/ordinary.zip"}
+	for i, name := range paths {
+		if err := RecordDedup(ctx, 1, 2, "doc:"+string(rune('a'+i)), "", 10, name); err != nil {
+			t.Fatalf("record %q: %v", name, err)
+		}
+	}
+	cases := []struct {
+		query string
+		want  int64
+	}{
+		{query: "100%", want: 1},
+		{query: "100%_done", want: 1},
+		{query: "_", want: 1},
+		{query: `back\slash`, want: 1},
+		{query: `\`, want: 1},
+		{query: "backslash", want: 0},
+	}
+	for _, tc := range cases {
+		_, total, err := ListSavedFiles(ctx, 1, tc.query, 1)
+		if err != nil {
+			t.Fatalf("search %q: %v", tc.query, err)
+		}
+		if total != tc.want {
+			t.Errorf("search %q total = %d, want %d", tc.query, total, tc.want)
+		}
+	}
+}
+
+func TestListSavedFilesMatchesFileUniqueID(t *testing.T) {
+	ctx := setupDedupDB(t)
+	if err := RecordDedup(ctx, 1, 2, "AgADrq8xG7QAA8k", "", 10, "one.zip"); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordDedup(ctx, 1, 2, "BQADqq8xG7QAA8k", "", 10, "two.zip"); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{"AgADrq8xG7QAA8k", "AgADrq8"} {
+		_, total, err := ListSavedFiles(ctx, 1, query, 1)
+		if err != nil {
+			t.Fatalf("search %q: %v", query, err)
+		}
+		if total != 1 {
+			t.Errorf("search %q total = %d, want 1", query, total)
+		}
+	}
+}
+
+func TestCreateDirForUserReportsDuplicate(t *testing.T) {
+	ctx := setupDedupDB(t)
+	if err := CreateUser(ctx, 777); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	user, err := GetUserByChatID(ctx, 777)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CreateDirForUser(ctx, user.ID, 1, "albums"); err != nil {
+		t.Fatalf("first CreateDirForUser: %v", err)
+	}
+	if err := CreateDirForUser(ctx, user.ID, 1, "albums"); !errors.Is(err, ErrDirExists) {
+		t.Fatalf("second CreateDirForUser = %v, want ErrDirExists", err)
 	}
 }

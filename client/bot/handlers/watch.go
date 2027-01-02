@@ -55,8 +55,11 @@ func handleWatchCmd(ctx *ext.Context, update *ext.Update) error {
 		ctx.Reply(update, ext.ReplyTextString(i18n.T(i18nk.BotMsgCommonErrorGetUserFailed)), nil)
 		return dispatcher.EndGroups
 	}
-	if user.DefaultStorageID == 0 {
-		ctx.Reply(update, ext.ReplyTextString(i18n.T(i18nk.BotMsgCommonErrorDefaultStorageNotSet)), nil)
+	// Watching is served by the userbot: both intake paths in app.ApplyTelegram
+	// are gated on it, so a watch persisted without it would report success
+	// and then never fire.
+	if !config.C().Telegram.Userbot.Enable {
+		ctx.Reply(update, ext.ReplyTextString(i18n.T(i18nk.BotMsgWatchErrorUserbotRequired)), nil)
 		return dispatcher.EndGroups
 	}
 	// Filter syntax: /watch <chat> [storage:<name>] [dir:<path>] [msgre:<regex>]
@@ -70,6 +73,12 @@ func handleWatchCmd(ctx *ext.Context, update *ext.Update) error {
 		default:
 			ctx.Reply(update, ext.ReplyTextString(i18n.T(i18nk.BotMsgWatchErrorFilterFormatInvalid)), nil)
 		}
+		return dispatcher.EndGroups
+	}
+	// The default storage is only a fallback: a watch that names its own
+	// destination does not need one.
+	if parsed.StorageName == "" && user.DefaultStorageID == 0 {
+		ctx.Reply(update, ext.ReplyTextString(i18n.T(i18nk.BotMsgCommonErrorDefaultStorageNotSet)), nil)
 		return dispatcher.EndGroups
 	}
 	if parsed.Chat == "" {

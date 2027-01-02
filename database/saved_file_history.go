@@ -41,16 +41,19 @@ type SavedFileDayStats struct {
 const historyDaysBack = 14
 
 // escapeLike escapes LIKE wildcards so user search text matches literally;
-// callers must pair it with ESCAPE '\'.
+// callers must pair it with ESCAPE '\'. The backslash itself is escaped first,
+// otherwise a search for "a\b" would consume the following character as part
+// of an escape.
 func escapeLike(in string) string {
-	replacer := strings.NewReplacer(`\`, `\`, `%`, `\%`, `_`, `\_`)
+	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 	return replacer.Replace(in)
 }
 
 // ListSavedFiles returns one page of the user's saved-file ledger, newest
-// first, optionally filtered by a literal substring of the storage path or
-// storage name. q empty = plain listing. Every row is scoped to the
-// requesting user's id — no cross-user leak is possible by construction.
+// first, optionally filtered by a literal substring of the storage path, the
+// storage name, or the Telegram file unique ID. q empty = plain listing. Every
+// row is scoped to the requesting user's id — no cross-user leak is possible
+// by construction.
 func ListSavedFiles(ctx context.Context, userID uint, q string, page int) ([]SavedFileEntry, int64, error) {
 	if page < 1 {
 		page = 1
@@ -63,7 +66,11 @@ func ListSavedFiles(ctx context.Context, userID uint, q string, page int) ([]Sav
 		Where("saved_file_dedups.user_id = ?", userID)
 	if q != "" {
 		like := "%" + escapeLike(q) + "%"
-		base = base.Where(`(saved_file_dedups.storage_path LIKE ? ESCAPE '\' OR storages.name LIKE ? ESCAPE '\')`, like, like)
+		base = base.Where(
+			`(saved_file_dedups.storage_path LIKE ? ESCAPE '\'`+
+				` OR storages.name LIKE ? ESCAPE '\'`+
+				` OR saved_file_dedups.file_unique_id LIKE ? ESCAPE '\')`,
+			like, like, like)
 	}
 	var total int64
 	if err := base.Count(&total).Error; err != nil {

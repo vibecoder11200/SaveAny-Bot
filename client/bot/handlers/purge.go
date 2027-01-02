@@ -1,10 +1,9 @@
 package handlers
 
 import (
-	"strings"
-
 	"github.com/krau/SaveAny-Bot/common/i18n"
 	"github.com/krau/SaveAny-Bot/common/i18n/i18nk"
+	"github.com/krau/SaveAny-Bot/common/utils/strutil"
 	"github.com/krau/SaveAny-Bot/database"
 	"github.com/krau/SaveAny-Bot/settings"
 	"github.com/krau/SaveAny-Bot/storage"
@@ -21,7 +20,7 @@ import (
 // ledgers would otherwise keep treating the deleted content as already
 // saved and block re-runs.
 func handlePurgeCmd(ctx *ext.Context, update *ext.Update) error {
-	args := strings.Fields(update.EffectiveMessage.Text)
+	args := strutil.ParseArgsRespectQuotes(update.EffectiveMessage.Text)
 	if len(args) != 2 {
 		ctx.Reply(update, ext.ReplyTextString(i18n.T(i18nk.BotMsgPurgeUsage)), nil)
 		return dispatcher.EndGroups

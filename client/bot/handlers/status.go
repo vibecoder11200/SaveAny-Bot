@@ -1,10 +1,7 @@
 package handlers
 
 import (
-	"io/fs"
 	"os"
-	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/charmbracelet/log"
@@ -43,14 +40,20 @@ func handleStatusCmd(ctx *ext.Context, update *ext.Update) error {
 	}
 	watchCount, err := database.CountWatchChats(ctx)
 	if err != nil {
-		logger.Warnf("Failed to count watches: %v", err)
+		// A failed count is not zero: report the failure instead of showing a
+		// number the database never produced.
+		ctx.Reply(update, ext.ReplyTextString(i18n.T(i18nk.BotMsgHistoryErrorQuery, map[string]any{
+			"Error": err.Error(),
+		})), nil)
+		return dispatcher.EndGroups
 	}
 
 	cachePath := config.C().Temp.BasePath
-	cacheSize := measureDirSize(cachePath, logger)
-	// v1 resume artifacts are the .part/.bitmap sidecars under the cache
-	// dir; the fork's .resume layout was not ported (locked decision).
-	resumeSize := resumeSidecarSize(cachePath, logger)
+	// One walk feeds both sizes: the cache total and the resume-sidecar
+	// subset (/status must not traverse the tree twice). v1 resume artifacts
+	// are the .part/.bitmap sidecars under the cache dir; the fork's .resume
+	// layout was not ported (locked decision).
+	cacheSize, resumeSize := dirSizeReadout(cachePath, logger)
 	dbSize := fileSizeOrNil(database.DBPath())
 
 	type localRoot struct {
@@ -110,49 +113,20 @@ func handleStatusCmd(ctx *ext.Context, update *ext.Update) error {
 	return dispatcher.EndGroups
 }
 
-// resumeSidecarSize sums the .part/.bitmap resume artifacts under dir.
-// Unreadable entries are skipped: a best-effort readout must never fail
-// the command over one locked file.
-func resumeSidecarSize(dir string, logger *log.Logger) string {
-	if dir == "" {
-		return i18n.T(i18nk.BotMsgStatusUnknown)
-	}
-	var total int64
-	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if d.IsDir() {
-			return nil
-		}
-		name := d.Name()
-		if strings.HasSuffix(name, ".part") || strings.HasSuffix(name, ".bitmap") {
-			if info, ierr := d.Info(); ierr == nil && info.Mode().IsRegular() {
-				total += info.Size()
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		logger.Debugf("resume sidecar walk(%s): %v", dir, err)
-		return i18n.T(i18nk.BotMsgStatusUnknown)
-	}
-	return dlutil.FormatSize(total)
-}
-
-// measureDirSize renders a DirSize readout, keeping /status responsive: the
-// single-flight cache bounds the work, and any error degrades to "unknown"
-// instead of failing the command.
-func measureDirSize(path string, logger *log.Logger) string {
+// dirSizeReadout renders the cache total and the resume-sidecar subset from one
+// walk, keeping /status responsive: the single-flight cache bounds the work, and
+// any error degrades to "unknown" instead of failing the command.
+func dirSizeReadout(path string, logger *log.Logger) (cacheSize, resumeSize string) {
+	unknown := i18n.T(i18nk.BotMsgStatusUnknown)
 	if path == "" {
-		return i18n.T(i18nk.BotMsgStatusUnknown)
+		return unknown, unknown
 	}
-	size, err := fsutil.DirSize(path)
+	summary, err := fsutil.DirSizeByKind(path)
 	if err != nil {
-		logger.Debugf("DirSize(%s): %v", path, err)
-		return i18n.T(i18nk.BotMsgStatusUnknown)
+		logger.Debugf("DirSizeByKind(%s): %v", path, err)
+		return unknown, unknown
 	}
-	return dlutil.FormatSize(size)
+	return dlutil.FormatSize(summary.Total), dlutil.FormatSize(summary.Resume)
 }
 
 func fileSizeOrNil(path string) string {

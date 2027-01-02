@@ -54,14 +54,7 @@ func ParseChatID(ctx *ext.Context, idOrUsername string) (int64, error) {
 	if chatID == 0 {
 		return 0, fmt.Errorf("chat ID is zero for username: %s", idOrUsername)
 	}
-	switch {
-	case chat.IsAChannel():
-		return MarkedChannelID(chatID), nil
-	case chat.IsAChat():
-		return MarkedChatID(chatID), nil
-	default:
-		return chatID, nil
-	}
+	return MarkedIDForChat(chat), nil
 }
 
 // ParseChannelID parses a t.me/c/<id> channel reference as a Bot API style ID.

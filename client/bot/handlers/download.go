@@ -84,7 +84,11 @@ func handleDownloadCmd(ctx *ext.Context, update *ext.Update) error {
 	for _, option := range options {
 		dataID := xid.New().String()
 		if err := cache.Set(dataID, option.data); err != nil {
-			return err
+			// The user never sees a silent failure: without the cached
+			// callback payload the button cannot start anything.
+			log.FromContext(ctx).Errorf("Failed to cache download options: %v", err)
+			ctx.Reply(update, ext.ReplyTextString(i18n.T(i18nk.BotMsgCommonErrorActionFailed)), nil)
+			return dispatcher.EndGroups
 		}
 		buttons = append(buttons, markup.Callback(
 			i18n.T(option.label, nil),

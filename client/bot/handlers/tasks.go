@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -192,10 +193,7 @@ func editFailedTasks(ctx *ext.Context, update *ext.Update) error {
 	if err != nil {
 		return err
 	}
-	records := append(failed, partial...)
-	if len(records) > taskListLimit {
-		records = records[:taskListLimit]
-	}
+	records := mergeFinishedTaskRecords(failed, partial, taskListLimit)
 	var text string
 	rows := make([]tg.KeyboardInlineButtonRow, 0, len(records)+1)
 	if len(records) == 0 {
@@ -247,4 +245,21 @@ func handleRetryCallback(ctx *ext.Context, update *ext.Update) error {
 		Message: i18n.T(i18nk.BotMsgRetryInfoStarted, map[string]any{"TaskID": newID, "Count": count}),
 	})
 	return dispatcher.EndGroups
+}
+
+// mergeFinishedTaskRecords combines the failed and partial listings into one
+// newest-first list. Each query is already ordered newest first, but truncating
+// them before the merge would starve one status whenever the other fills the
+// limit, so the merge sorts the union and only then takes the limit.
+func mergeFinishedTaskRecords(failed, partial []database.TaskRecord, limit int) []database.TaskRecord {
+	records := make([]database.TaskRecord, 0, len(failed)+len(partial))
+	records = append(records, failed...)
+	records = append(records, partial...)
+	slices.SortStableFunc(records, func(a, b database.TaskRecord) int {
+		return b.CreatedAt.Compare(a.CreatedAt)
+	})
+	if limit > 0 && len(records) > limit {
+		records = records[:limit]
+	}
+	return records
 }

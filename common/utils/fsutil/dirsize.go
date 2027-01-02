@@ -3,11 +3,20 @@ package fsutil
 import (
 	"io/fs"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
 
-// dirSizeCache memoizes DirSize per path: a /status burst or a few users
+// DirSizeSummary is what one directory walk reports: the size of every regular
+// file under the path, and the subset that is a resume sidecar. /status shows
+// both, so it needs them from a single walk.
+type DirSizeSummary struct {
+	Total  int64
+	Resume int64
+}
+
+// dirSizeCache memoizes the walk per path: a /status burst or a few users
 // must not stack concurrent full-tree walks on a 100k-file cache dir.
 // WalkDir is uncancellable — a naive timeout would leak the goroutine, so
 // instead of timing out, in-flight paths share one walk (single flight) and
@@ -15,44 +24,51 @@ import (
 var (
 	dirSizeMu    sync.Mutex
 	dirSizeInFlt = make(map[string]*dirSizeCall)
-	dirSizeRes   = make(map[string]dirSizeResult)
+	dirSizeRes   = make(map[string]dirSizeSummaryResult)
 )
 
 const dirSizeTTL = 60 * time.Second
 
 type dirSizeCall struct {
-	wg   sync.WaitGroup
-	size int64
-	err  error
+	wg      sync.WaitGroup
+	summary DirSizeSummary
+	err     error
 }
 
-type dirSizeResult struct {
-	size int64
-	err  error
-	at   time.Time
+type dirSizeSummaryResult struct {
+	summary DirSizeSummary
+	err     error
+	at      time.Time
 }
 
-// DirSize sums the file sizes under path (not following symlinks, skipping
-// unreadable entries — an ops readout must never fail hard on one locked
-// file). Concurrent calls for the same path share one walk; results are
-// cached for one minute.
+// DirSize sums the file sizes under path.
 func DirSize(path string) (int64, error) {
+	summary, err := DirSizeByKind(path)
+	return summary.Total, err
+}
+
+// DirSizeByKind sums the file sizes under path and separates the resume
+// sidecars (.part/.bitmap). Unreadable entries are skipped — an ops readout
+// must never fail hard on one locked file, but a root that cannot be read is
+// an error. Concurrent calls for the same path share one walk; results are
+// cached for one minute.
+func DirSizeByKind(path string) (DirSizeSummary, error) {
 	dirSizeMu.Lock()
 	if res, ok := dirSizeRes[path]; ok && time.Since(res.at) < dirSizeTTL {
 		dirSizeMu.Unlock()
-		return res.size, res.err
+		return res.summary, res.err
 	}
 	if call, ok := dirSizeInFlt[path]; ok {
 		dirSizeMu.Unlock()
 		call.wg.Wait()
-		return call.size, call.err
+		return call.summary, call.err
 	}
 	call := &dirSizeCall{}
 	call.wg.Add(1)
 	dirSizeInFlt[path] = call
 	dirSizeMu.Unlock()
 
-	var size int64
+	var summary DirSizeSummary
 	err := filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if p == path {
@@ -69,18 +85,27 @@ func DirSize(path string) (int64, error) {
 		if err != nil || !info.Mode().IsRegular() {
 			return nil
 		}
-		size += info.Size()
+		summary.Total += info.Size()
+		if isResumeSidecar(d.Name()) {
+			summary.Resume += info.Size()
+		}
 		return nil
 	})
 
-	call.size, call.err = size, err
+	call.summary, call.err = summary, err
 	call.wg.Done()
 
 	dirSizeMu.Lock()
 	delete(dirSizeInFlt, path)
 	if err == nil {
-		dirSizeRes[path] = dirSizeResult{size: size, at: time.Now()}
+		dirSizeRes[path] = dirSizeSummaryResult{summary: summary, at: time.Now()}
 	}
 	dirSizeMu.Unlock()
-	return size, err
+	return summary, err
+}
+
+// isResumeSidecar reports whether name is a v1 resume artifact: the download
+// .part payload and its .bitmap progress file.
+func isResumeSidecar(name string) bool {
+	return strings.HasSuffix(name, ".part") || strings.HasSuffix(name, ".bitmap")
 }

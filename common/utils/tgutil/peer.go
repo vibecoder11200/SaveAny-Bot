@@ -4,6 +4,7 @@ import (
 	"github.com/gotd/td/constant"
 	"github.com/gotd/td/tg"
 	tgstorage "github.com/krau/mygotg/storage"
+	"github.com/krau/mygotg/types"
 )
 
 // MarkedChannelID converts a plain channel ID to the Bot API style
@@ -30,6 +31,19 @@ func MarkedPeerID(id int64, typ int) int64 {
 		return MarkedChatID(id)
 	default:
 		return id
+	}
+}
+
+// MarkedIDForChat converts a resolved chat to the Bot API style ID used by
+// /save and the database.
+func MarkedIDForChat(chat types.EffectiveChat) int64 {
+	switch {
+	case chat.IsAChannel():
+		return MarkedChannelID(chat.GetID())
+	case chat.IsAChat():
+		return MarkedChatID(chat.GetID())
+	default:
+		return chat.GetID()
 	}
 }
 
