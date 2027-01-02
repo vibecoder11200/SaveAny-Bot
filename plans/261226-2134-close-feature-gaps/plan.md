@@ -45,13 +45,14 @@ Red-team decisions locked: explicit `web.owner_chat_id`; `owner_user_id` (not `u
 
 ## Progress
 
-Phases 1 to 6 are done and committed on `main`; phase 7 is prepared but not
-started. The release handover for `v1.1.0-fork.3` is
-[reports/phase-07-release-checklist.md](./reports/phase-07-release-checklist.md):
-it records the local matrix results, the parity gaps that must close on the
-release host, and the steps behind each approval gate. Nothing has been pushed,
-tagged or deployed; phase 7 waits on the release approval and then on the
-production approval.
+Phases 1 to 6 are done and committed. `v1.1.0-fork.3` is published on
+`vibecoder11200/SaveAny-Bot` (release plus `1.1.0-fork.3`, `-micro` and `-pico`
+images) and production runs it: schema 5, counts unchanged, the automatic
+`saveany.db.pre-v3` snapshot in place, userbot session intact and the updater
+reporting no pending update. Evidence is in
+[reports/release-fork.3.md](./reports/release-fork.3.md). One acceptance item is
+still open because it needs a real Telegram message: the save + dedup repeat +
+`/history` smoke.
 
 ## Phases
 
@@ -63,7 +64,7 @@ production approval.
 | 4 | [Task Ownership](./phase-04-task-ownership.md) | Done |
 | 5 | [Storage Capabilities](./phase-05-storage-capabilities.md) | Done |
 | 6 | [Docs & Help](./phase-06-docs-and-help.md) | Done |
-| 7 | [Release & Rollout](./phase-07-release-and-rollout.md) | Pending |
+| 7 | [Release & Rollout](./phase-07-release-and-rollout.md) | Deployed (bot-path smoke pending) |
 
 ## Success Criteria
 
