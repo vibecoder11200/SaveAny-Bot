@@ -27,3 +27,23 @@ func (t *Task) StoragePath() string {
 func (t *Task) StorageName() string {
 	return t.Storage.Name()
 }
+
+// skipKind tells the final single-file message why nothing was saved.
+type skipKind int
+
+const (
+	skipNone skipKind = iota
+	skipDuplicate
+	skipTooLarge
+)
+
+func (t *Task) skipKind() skipKind {
+	switch {
+	case t.skippedDedup:
+		return skipDuplicate
+	case t.skippedLarge:
+		return skipTooLarge
+	default:
+		return skipNone
+	}
+}

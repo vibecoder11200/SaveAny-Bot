@@ -170,6 +170,10 @@ bot:
         任务已加入队列: <code>{{.Enqueued}}</code> (相册: <code>{{.Albums}}</code>)
         {{if .Capped}}已达到单次启动上限 ({{.Cap}} 条): 其余较新的消息已顺延, 将在下次重启时自动补拉.
         {{end}}文件已入队, 尚未保存完成: 请留意任务结果通知.
+      catchup_skipped_no_peer: |-
+        ⚠️ 监听补拉无法处理 {{.Count}} 个已监听聊天: <code>{{.Chats}}</code>
+
+        机器人没有这些聊天的 peer 缓存, 因此离线期间收到的消息没有补拉. 游标没有前进: 请打开 /watch → 同步对话, 然后重启机器人, 下次启动会重新补拉.
       info_watch_chat_stopped: "已取消监听聊天: {{.Chat}}"
       info_notify_enabled: "已开启任务通知，监听到的消息及保存结果将在此反馈。"
       info_notify_disabled: "已关闭任务通知。"
@@ -437,6 +441,8 @@ bot:
       single_uploading: "<blockquote><b>⬆️ 上传中</b>\n<code>{{.Name}}</code>\n{{.Bar}} <code>{{.Progress}}%</code>\n速度：<code>{{.Speed}}</code>\n大小：<code>{{.Current}}</code> / <code>{{.Size}}</code>\n保存至：<code>{{.Destination}}</code></blockquote>"
       single_upload_retrying: "<blockquote><b>🔁 上传重试</b>\n<code>{{.Name}}</code>\n{{.Bar}} <code>{{.Progress}}%</code>\n尝试次数：<code>{{.Attempt}}</code>\n速度：<code>{{.Speed}}</code>\n大小：<code>{{.Current}}</code> / <code>{{.Size}}</code>\n保存至：<code>{{.Destination}}</code></blockquote>"
       single_done: "<b>✅ 处理完成</b>\n\n文件名：<code>{{.Name}}</code>\n总大小：<code>{{.Size}}</code>\n保存至：<code>{{.Destination}}</code>"
+      single_skipped_duplicate: "<b>⏭️ 已跳过重复文件</b>\n\n文件名：<code>{{.Name}}</code>\n总大小：<code>{{.Size}}</code>\n已保存至：<code>{{.Destination}}</code>"
+      single_skipped_large: "<b>⏭️ 已跳过，文件过大</b>\n\n文件名：<code>{{.Name}}</code>\n总大小：<code>{{.Size}}</code>\n该存储拒绝接收：文件超过其大小限制"
       single_canceled: "<b>🚫 任务已取消</b>\n\n文件名：<code>{{.Name}}</code>"
       single_failed: "<b>❌ 处理失败</b>\n\n文件名：<code>{{.Name}}</code>\n原因：<code>{{.Reason}}</code>"
       downloading_prefix: "正在下载\n总大小: "

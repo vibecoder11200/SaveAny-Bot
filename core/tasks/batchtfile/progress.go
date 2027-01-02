@@ -174,9 +174,9 @@ func buildBatchProgressMessage(info TaskInfo, skipped []string, activeLimit int)
 		markup.WriteString("\n")
 		markup.WriteString(localizedProgressMarkup(i18nk.BotMsgProgressBatchSummaryFailed, map[string]any{"Count": failed}))
 	}
-	if len(skipped) > 0 {
+	if skippedCount := len(skipped) + skippedItemCount(items); skippedCount > 0 {
 		markup.WriteString("\n")
-		markup.WriteString(localizedProgressMarkup(i18nk.BotMsgProgressBatchSummarySkipped, map[string]any{"Count": len(skipped)}))
+		markup.WriteString(localizedProgressMarkup(i18nk.BotMsgProgressBatchSummarySkipped, map[string]any{"Count": skippedCount}))
 	}
 	return completeBatchMessage(markup.String())
 }
@@ -189,21 +189,24 @@ func buildBatchDoneMarkup(ctx context.Context, info TaskInfo, skipped []string, 
 	}
 	if err == nil {
 		completed, _, _, failed := itemCounts(items)
+		// Execution-time skips (dedup, SkipLarge) leave no completed item and no
+		// failure, so they must be added to the creation-time skips by hand.
+		skippedCount := len(skipped) + skippedItemCount(items)
 		// Keep real failures out of the skipped bucket so partial results are
 		// never reported as a full success.
 		if failed > 0 {
 			return localizedProgressMarkup(i18nk.BotMsgProgressBatchDoneWithFailed, map[string]any{
 				"Success": completed,
 				"Failed":  failed,
-				"Skipped": len(skipped),
+				"Skipped": skippedCount,
 				"Size":    dlutil.FormatSize(totalSize),
 				"List":    failedItemsList(items, 5),
 			})
 		}
-		if len(skipped) > 0 {
+		if skippedCount > 0 {
 			return localizedProgressMarkup(i18nk.BotMsgProgressBatchDoneWithSkipped, map[string]any{
 				"Success": completed,
-				"Skipped": len(skipped),
+				"Skipped": skippedCount,
 				"Size":    dlutil.FormatSize(totalSize),
 			})
 		}
@@ -333,6 +336,18 @@ func visibleBatchItems(items []TaskItemProgress, limit int) (visible []TaskItemP
 func completeBatchMessage(markup string) renderedBatchMessage {
 	text, entities, err := tgutil.RenderHTML(markup)
 	return renderedBatchMessage{Text: text, Entities: entities, Err: err}
+}
+
+// skippedItemCount counts the items an execution-time policy skip dropped.
+// They are neither completed nor failed, so itemCounts alone loses them.
+func skippedItemCount(items []TaskItemProgress) int {
+	skipped := 0
+	for _, item := range items {
+		if item.Phase == ItemPhaseSkipped {
+			skipped++
+		}
+	}
+	return skipped
 }
 
 func itemCounts(items []TaskItemProgress) (completed, waiting, downloaded, failed int) {

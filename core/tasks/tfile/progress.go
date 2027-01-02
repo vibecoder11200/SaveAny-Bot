@@ -285,6 +285,12 @@ func buildSingleProgressMessage(
 	return completeSingleMessage(markup)
 }
 
+// skippedTask is implemented by tasks that can finish without saving anything,
+// so the done message reports the skip instead of a completed save.
+type skippedTask interface {
+	skipKind() skipKind
+}
+
 func buildSingleDoneMessage(ctx context.Context, info TaskInfo, size int64, err error) renderedSingleMessage {
 	data := map[string]any{
 		"Name":        info.FileName(),
@@ -295,6 +301,14 @@ func buildSingleDoneMessage(ctx context.Context, info TaskInfo, size int64, err 
 	switch {
 	case err == nil:
 		key = i18nk.BotMsgProgressSingleDone
+		if skipper, ok := info.(skippedTask); ok {
+			switch skipper.skipKind() {
+			case skipDuplicate:
+				key = i18nk.BotMsgProgressSingleSkippedDuplicate
+			case skipTooLarge:
+				key = i18nk.BotMsgProgressSingleSkippedLarge
+			}
+		}
 	case errors.Is(ctx.Err(), context.Canceled):
 		key = i18nk.BotMsgProgressSingleCanceled
 	default:

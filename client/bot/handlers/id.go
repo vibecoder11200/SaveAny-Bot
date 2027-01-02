@@ -62,7 +62,7 @@ func handleIdCmd(ctx *ext.Context, update *ext.Update) error {
 				return dispatcher.EndGroups
 			}
 		}
-		ctx.Reply(update, ext.ReplyTextString(i18n.T(i18nk.BotMsgChatidInfoID, map[string]any{
+		ctx.Reply(update, ext.ReplyTextString(i18n.T(i18nk.BotMsgChatidInfoId, map[string]any{
 			"Type": chatKindFromID(resolved),
 			"ID":   resolved,
 		})), nil)
